@@ -301,7 +301,7 @@
 
     <div class="card">
       <h2>Scanner le code-barres</h2>
-      <p class="hint">Pointez l'appareil photo vers le code-barres au dos du livre : le titre, l'auteur et la couverture seront retrouvés sur internet.</p>
+      <p class="hint">Pointez l'appareil photo, ou la webcam de l'ordinateur, vers le code-barres au dos du livre : le titre, l'auteur et la couverture seront retrouvés sur internet.</p>
       <button class="btn primary big" id="btnScan">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M14.5 8v8M18 8v8"/></svg>
         Scanner avec l'appareil photo
@@ -845,8 +845,12 @@ document.getElementById("searchForm").addEventListener("submit", function(ev){
   });
 })();
 
-/* ================= Scanner code-barres ================= */
+/* ================= Scanner code-barres =================
+   BarcodeDetector quand le navigateur le propose (Chrome Android…),
+   sinon décodeur JavaScript ZXing chargé à la demande depuis un CDN :
+   le scan fonctionne ainsi aussi dans Firefox, Safari et sur PC. */
 var scanStream = null, scanTimer = null, detector = null;
+var zxingReader = null, zxingLoading = null, scanSession = 0, scanDone = false;
 
 function scanFallbackMsg(msg){
   var el = document.getElementById("scanFallback");
@@ -856,31 +860,109 @@ function scanFallbackMsg(msg){
   document.getElementById("searchInput").focus();
 }
 function stopScan(){
+  scanSession++;
   if(scanTimer){ clearInterval(scanTimer); scanTimer = null; }
   if(scanStream){ scanStream.getTracks().forEach(function(t){ t.stop(); }); scanStream = null; }
+  if(zxingReader){ try{ zxingReader.reset(); }catch(e){} zxingReader = null; }
   document.getElementById("scannerBox").classList.remove("open");
+  var video = document.getElementById("scanVideo");
+  if(video) video.srcObject = null;
 }
 document.getElementById("btnStopScan").addEventListener("click", stopScan);
 
-document.getElementById("btnScan").addEventListener("click", function(){
-  document.getElementById("scanFallback").hidden = true;
-  if(!("BarcodeDetector" in window)){
-    scanFallbackMsg("Le scan par caméra n'est pas proposé par ce navigateur. Pas de souci : tapez le numéro ISBN imprimé sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
-    return;
+function scanErrorMsg(err){
+  var name = err && err.name;
+  var repli = " Sinon, tapez le numéro ISBN imprimé sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.";
+  if(name === "NotAllowedError" || name === "SecurityError"){
+    return "L'accès à la caméra a été refusé. Autorisez la caméra pour ce site (icône à gauche de la barre d'adresse, ou réglages du navigateur), puis réessayez." + repli;
   }
-  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
-    scanFallbackMsg("L'appareil photo n'est pas accessible ici. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
-    return;
+  if(name === "NotFoundError" || name === "DevicesNotFoundError" || name === "OverconstrainedError"){
+    return "Aucune caméra n'a été trouvée sur cet appareil. Branchez une webcam si vous êtes sur un ordinateur, puis réessayez." + repli;
   }
-  try{
-    detector = new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128"]});
-  }catch(e){
-    try{ detector = new BarcodeDetector(); }
-    catch(e2){
-      scanFallbackMsg("Le scan n'est pas disponible sur cet appareil. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
-      return;
+  if(name === "NotReadableError" || name === "TrackStartError"){
+    return "La caméra est déjà utilisée par une autre application. Fermez-la, puis réessayez." + repli;
+  }
+  return "La caméra n'a pas pu démarrer." + repli;
+}
+function onScanCode(rawValue){
+  if(scanDone) return;
+  var raw = cleanIsbn(rawValue);
+  if(raw.length < 8) return;
+  scanDone = true;
+  stopScan();
+  if(navigator.vibrate) navigator.vibrate(120);
+  document.getElementById("searchInput").value = raw;
+  toast("Code-barres lu : " + raw);
+  runSearch(raw);
+}
+
+/* Décodeur de repli ZXing, chargé seulement si BarcodeDetector est absent */
+function loadZXing(){
+  if(window.ZXing && ZXing.BrowserMultiFormatReader) return Promise.resolve();
+  if(zxingLoading) return zxingLoading;
+  zxingLoading = new Promise(function(resolve, reject){
+    var script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js";
+    script.async = true;
+    var timer = setTimeout(function(){
+      var err = new Error("Délai de chargement dépassé"); err.zxingLoad = true; reject(err);
+    }, 20000);
+    script.onload = function(){
+      clearTimeout(timer);
+      if(window.ZXing && ZXing.BrowserMultiFormatReader) resolve();
+      else { var err = new Error("ZXing indisponible"); err.zxingLoad = true; reject(err); }
+    };
+    script.onerror = function(){
+      clearTimeout(timer);
+      var err = new Error("Chargement ZXing impossible"); err.zxingLoad = true; reject(err);
+    };
+    document.head.appendChild(script);
+  });
+  zxingLoading.catch(function(){ zxingLoading = null; });
+  return zxingLoading;
+}
+function startZXingScan(session){
+  var box = document.getElementById("scannerBox");
+  var msg = document.getElementById("scanMsg");
+  box.classList.add("open");
+  msg.className = "scanMsg";
+  msg.textContent = "Préparation du lecteur de code-barres…";
+  loadZXing().then(function(){
+    if(session !== scanSession) return null;
+    msg.textContent = "Cadrez le code-barres dans le rectangle, bien à plat et sans reflet…";
+    var hints = null;
+    try{
+      hints = new Map();
+      hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
+        ZXing.BarcodeFormat.EAN_13, ZXing.BarcodeFormat.EAN_8,
+        ZXing.BarcodeFormat.UPC_A, ZXing.BarcodeFormat.UPC_E,
+        ZXing.BarcodeFormat.CODE_128
+      ]);
+      hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
+    }catch(e){ hints = null; }
+    var reader = new ZXing.BrowserMultiFormatReader(hints, 300);
+    zxingReader = reader;
+    return reader.decodeFromConstraints(
+      {video:{facingMode:{ideal:"environment"}}, audio:false},
+      document.getElementById("scanVideo"),
+      function(result){
+        if(session !== scanSession) return;
+        if(result) onScanCode(result.getText ? result.getText() : result.text);
+      }
+    );
+  }).catch(function(err){
+    if(session !== scanSession) return;
+    stopScan();
+    if(err && err.zxingLoad){
+      scanFallbackMsg("Le lecteur de code-barres n'a pas pu être chargé : une connexion internet est nécessaire la première fois. Vérifiez la connexion, puis réessayez. Sinon, tapez le numéro ISBN ou le titre du livre dans la recherche ci-dessous.");
+    } else {
+      scanFallbackMsg(scanErrorMsg(err));
     }
-  }
+  });
+}
+
+/* Scan natif BarcodeDetector, quand le navigateur le propose */
+function startNativeScan(session){
   var box = document.getElementById("scannerBox");
   var msg = document.getElementById("scanMsg");
   box.classList.add("open");
@@ -888,35 +970,59 @@ document.getElementById("btnScan").addEventListener("click", function(){
   msg.textContent = "Ouverture de l'appareil photo…";
   navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}, audio:false})
     .then(function(stream){
+      if(session !== scanSession){
+        stream.getTracks().forEach(function(t){ t.stop(); });
+        return null;
+      }
       scanStream = stream;
       var video = document.getElementById("scanVideo");
       video.srcObject = stream;
       return video.play();
     })
     .then(function(){
+      if(session !== scanSession || !scanStream) return;
       msg.textContent = "Cadrez le code-barres dans le rectangle, bien à plat et sans reflet…";
       var video = document.getElementById("scanVideo");
       scanTimer = setInterval(function(){
+        if(session !== scanSession) return;
         detector.detect(video).then(function(codes){
-          if(!codes.length) return;
-          var raw = cleanIsbn(codes[0].rawValue);
-          if(raw.length < 8) return;
-          stopScan();
-          if(navigator.vibrate) navigator.vibrate(120);
-          document.getElementById("searchInput").value = raw;
-          toast("Code-barres lu : " + raw);
-          runSearch(raw);
+          if(codes.length) onScanCode(codes[0].rawValue);
         }).catch(function(){ /* image pas encore prête, on réessaie */ });
       }, 350);
     })
     .catch(function(err){
+      if(session !== scanSession) return;
       stopScan();
-      if(err && err.name === "NotAllowedError"){
-        scanFallbackMsg("L'accès à l'appareil photo a été refusé. Autorisez la caméra pour ce site dans les réglages du navigateur, ou tapez le numéro ISBN / le titre dans la recherche ci-dessous.");
-      } else {
-        scanFallbackMsg("L'appareil photo n'a pas pu démarrer. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
-      }
+      scanFallbackMsg(scanErrorMsg(err));
     });
+}
+
+document.getElementById("btnScan").addEventListener("click", function(){
+  document.getElementById("scanFallback").hidden = true;
+  scanDone = false;
+  var session = ++scanSession;
+  if(!window.isSecureContext){
+    scanFallbackMsg("La caméra n'est autorisée que sur une page ouverte en https (ou en localhost). Ouvrez l'application depuis son lien internet, ou tapez le numéro ISBN / le titre du livre dans la recherche ci-dessous.");
+    return;
+  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    scanFallbackMsg("Ce navigateur ne donne pas accès à la caméra. Essayez avec Chrome, Edge, Firefox ou Safari à jour, ou tapez le numéro ISBN / le titre du livre dans la recherche ci-dessous.");
+    return;
+  }
+  if("BarcodeDetector" in window){
+    try{
+      detector = new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128"]});
+      startNativeScan(session);
+      return;
+    }catch(e){
+      try{
+        detector = new BarcodeDetector();
+        startNativeScan(session);
+        return;
+      }catch(e2){ /* BarcodeDetector inutilisable : repli ZXing ci-dessous */ }
+    }
+  }
+  startZXingScan(session);
 });
 
 /* ================= Ajout manuel ================= */
