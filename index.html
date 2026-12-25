@@ -339,7 +339,7 @@
       <div id="searchArea"></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="manualCard">
       <h2>Ajouter à la main</h2>
       <p class="hint">Si le livre reste introuvable sur internet, notez-le vous-même.</p>
       <form id="manualForm">
@@ -349,6 +349,8 @@
         <input class="field" id="mAuthor" placeholder="Nom de l'auteur" />
         <label class="lbl" for="mYear">Année (facultatif)</label>
         <input class="field" id="mYear" inputmode="numeric" placeholder="Ex. : 2024" />
+        <label class="lbl" for="mIsbn">Numéro ISBN (facultatif)</label>
+        <input class="field" id="mIsbn" inputmode="numeric" autocomplete="off" placeholder="Ex. : 9782253106654" />
         <label class="lbl">Votre note</label>
         <div class="starsRow" id="manualStars" role="radiogroup" aria-label="Note de 1 à 5"></div>
         <label class="lbl" for="mComment">Ce que j'en ai pensé (facultatif)</label>
@@ -501,6 +503,7 @@ function coverHtml(b){
 }
 function metaLine(b){
   var parts = [];
+  if(b.publisher) parts.push(esc(b.publisher));
   if(b.year) parts.push(esc(b.year));
   if(b.isbn) parts.push("ISBN " + esc(b.isbn));
   return parts.length ? '<div class="bookMeta">' + parts.join(" · ") + "</div>" : "";
@@ -618,6 +621,7 @@ function mapGoogle(item){
   return {
     title: v.title || "Sans titre",
     author: (v.authors || []).join(", "),
+    publisher: v.publisher || "",
     year: v.publishedDate ? String(v.publishedDate).slice(0,4) : "",
     cover: cover,
     categories: v.categories || [],
@@ -628,6 +632,7 @@ function mapOpenLibrary(d){
   return {
     title: d.title || "Sans titre",
     author: (d.author_name || []).join(", "),
+    publisher: (d.publisher && d.publisher[0]) || "",
     year: d.first_publish_year ? String(d.first_publish_year) : "",
     cover: d.cover_i ? "https://covers.openlibrary.org/b/id/" + d.cover_i + "-M.jpg" : "",
     categories: (d.subject || []).slice(0,3),
@@ -635,9 +640,24 @@ function mapOpenLibrary(d){
   };
 }
 function fetchJson(url){
-  return fetch(url).then(function(r){
-    if(!r.ok) throw new Error("HTTP " + r.status);
+  var options = {};
+  var timer = null;
+  if(window.AbortController){
+    var controller = new AbortController();
+    options.signal = controller.signal;
+    timer = setTimeout(function(){ controller.abort(); }, 15000);
+  }
+  return fetch(url, options).then(function(r){
+    if(timer) clearTimeout(timer);
+    if(!r.ok){
+      var err = new Error("HTTP " + r.status);
+      err.status = r.status;
+      throw err;
+    }
     return r.json();
+  }, function(err){
+    if(timer) clearTimeout(timer);
+    throw err;
   });
 }
 function googleSearch(q, max, langFr){
@@ -651,9 +671,9 @@ function googleSearch(q, max, langFr){
 function openLibrarySearch(query, isbn){
   var url = isbn
     ? "https://openlibrary.org/search.json?isbn=" + encodeURIComponent(isbn) +
-      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject"
+      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject,publisher"
     : "https://openlibrary.org/search.json?q=" + encodeURIComponent(query) +
-      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject";
+      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject,publisher";
   return fetchJson(url).then(function(data){
     return (data.docs || []).map(mapOpenLibrary);
   });
@@ -667,16 +687,222 @@ function dedupe(list){
   });
   return out;
 }
+/* Inventaire.io : catalogue libre qui connaît bien les éditions françaises
+   récentes, là où Google Books (quota sans clé) et Open Library peuvent
+   ne rien renvoyer. Son API répond avec CORS, donc utilisable ici. */
+function invClaims(entity, prop){
+  return (entity && entity.claims && entity.claims[prop]) || [];
+}
+function invClaim(entity, prop){
+  var values = invClaims(entity, prop);
+  return values.length ? values[0] : "";
+}
+function invLabel(entity){
+  if(!entity || !entity.labels) return "";
+  var labels = entity.labels;
+  if(labels.fr) return labels.fr;
+  if(labels.fromclaims) return labels.fromclaims;
+  if(labels.en) return labels.en;
+  for(var lang in labels){
+    if(Object.prototype.hasOwnProperty.call(labels, lang) && labels[lang]) return labels[lang];
+  }
+  return "";
+}
+function invImage(entity){
+  var url = entity && entity.image && entity.image.url;
+  if(!url) return "";
+  return url.charAt(0) === "/" ? "https://inventaire.io" + url : url;
+}
+function inventaireByUris(uris, relatives){
+  var url = "https://inventaire.io/api/entities/by-uris?uris=" + uris.join("|") +
+    "&attributes=info|labels|claims|image" +
+    (relatives ? "&relatives=" + relatives : "");
+  return fetchJson(url).then(function(data){ return data.entities || {}; });
+}
+function invLabelsFor(uris, entities){
+  var missing = uris.filter(function(uri){ return uri && !entities[uri]; });
+  if(!missing.length) return Promise.resolve(entities);
+  return inventaireByUris(missing, "").then(function(extra){
+    for(var uri in extra){
+      if(Object.prototype.hasOwnProperty.call(extra, uri)) entities[uri] = extra[uri];
+    }
+    return entities;
+  }).catch(function(){ return entities; });
+}
+function invAuthorNames(uris, entities){
+  return uris.map(function(uri){ return invLabel(entities[uri]); })
+    .filter(function(name){ return !!name; }).join(", ");
+}
+/* Certaines éditions Inventaire ont un titre du type « Guillaume Musso
+   Quelqu'un d'autre » sans auteur rattaché : on cherche alors l'œuvre
+   correspondante pour récupérer le vrai titre et l'auteur. */
+function enrichInventaireBook(book){
+  var url = "https://inventaire.io/api/search?types=work&lang=fr&limit=5&search=" +
+    encodeURIComponent(book.title);
+  return fetchJson(url).then(function(data){
+    var wanted = norm(book.title);
+    var candidate = null;
+    (data.results || []).forEach(function(r){
+      if(candidate || !r.uri || !r.label) return;
+      var label = norm(r.label);
+      if(label && label.length >= 3 &&
+         (label === wanted || wanted.slice(-label.length - 1) === " " + label)){
+        candidate = r;
+      }
+    });
+    if(!candidate) return book;
+    return inventaireByUris([candidate.uri], "wdt:P50").then(function(entities){
+      var work = entities[candidate.uri];
+      var authorUris = invClaims(work, "wdt:P50");
+      return invLabelsFor(authorUris, entities).then(function(all){
+        var author = invAuthorNames(authorUris, all);
+        if(!author) return book;
+        book.author = author;
+        if(norm(candidate.label) !== wanted) book.title = candidate.label;
+        if(!book.year && invClaim(work, "wdt:P577")){
+          book.year = String(invClaim(work, "wdt:P577")).slice(0, 4);
+        }
+        if(!book.cover){
+          book.cover = invImage(work) ||
+            (candidate.image ? "https://inventaire.io" + candidate.image : "");
+        }
+        return book;
+      });
+    });
+  }).catch(function(){ return book; });
+}
+function inventaireIsbn(isbn){
+  return inventaireByUris(["isbn:" + isbn], "wdt:P629|wdt:P50|wdt:P123")
+    .then(function(entities){
+      var edition = null;
+      for(var uri in entities){
+        if(Object.prototype.hasOwnProperty.call(entities, uri) &&
+           entities[uri].type === "edition"){ edition = entities[uri]; break; }
+      }
+      if(!edition) return [];
+      var work = entities[invClaim(edition, "wdt:P629")];
+      var authorUris = invClaims(work, "wdt:P50").concat(invClaims(edition, "wdt:P50"));
+      var publisherUri = invClaim(edition, "wdt:P123");
+      var genreUris = invClaims(work, "wdt:P136");
+      var needed = authorUris.concat(genreUris);
+      if(publisherUri) needed.push(publisherUri);
+      return invLabelsFor(needed, entities).then(function(all){
+        var book = {
+          title: invClaim(edition, "wdt:P1476") || invLabel(edition) || invLabel(work) || "Sans titre",
+          author: invAuthorNames(authorUris, all),
+          publisher: publisherUri ? invLabel(all[publisherUri]) : "",
+          year: invClaim(edition, "wdt:P577")
+            ? String(invClaim(edition, "wdt:P577")).slice(0, 4)
+            : (invClaim(work, "wdt:P577") ? String(invClaim(work, "wdt:P577")).slice(0, 4) : ""),
+          cover: invImage(edition) || invImage(work),
+          categories: genreUris.map(function(u){ return invLabel(all[u]); })
+            .filter(function(c){ return !!c; }),
+          isbn: cleanIsbn(invClaim(edition, "wdt:P212")) || isbn
+        };
+        if(book.author) return [book];
+        return enrichInventaireBook(book).then(function(enriched){ return [enriched]; });
+      });
+    })
+    .catch(function(err){
+      /* 400/404 : ISBN inconnu d'Inventaire, ce n'est pas une panne */
+      if(err && (err.status === 400 || err.status === 404)) return [];
+      throw err;
+    });
+}
+function inventaireTitleSearch(query){
+  var url = "https://inventaire.io/api/search?types=work&lang=fr&limit=8&search=" +
+    encodeURIComponent(query);
+  return fetchJson(url).then(function(data){
+    var results = (data.results || []).filter(function(r){ return r.uri && r.label; });
+    if(!results.length) return [];
+    return inventaireByUris(results.map(function(r){ return r.uri; }), "wdt:P50")
+      .then(function(entities){
+        var authorUris = [], genreUris = [];
+        results.forEach(function(r){
+          authorUris = authorUris.concat(invClaims(entities[r.uri], "wdt:P50"));
+          genreUris = genreUris.concat(invClaims(entities[r.uri], "wdt:P136"));
+        });
+        return invLabelsFor(authorUris.concat(genreUris), entities).then(function(all){
+          return results.map(function(r){
+            var work = entities[r.uri];
+            return {
+              title: invLabel(work) || r.label,
+              author: invAuthorNames(invClaims(work, "wdt:P50"), all),
+              publisher: "",
+              year: invClaim(work, "wdt:P577") ? String(invClaim(work, "wdt:P577")).slice(0, 4) : "",
+              cover: invImage(work) || (r.image ? "https://inventaire.io" + r.image : ""),
+              categories: invClaims(work, "wdt:P136").map(function(u){ return invLabel(all[u]); })
+                .filter(function(c){ return !!c; }),
+              isbn: ""
+            };
+          });
+        });
+      });
+  });
+}
+function mergeBookInfo(preferred, extra){
+  if(!extra) return preferred;
+  ["author","publisher","year","cover","isbn"].forEach(function(field){
+    if(!preferred[field] && extra[field]) preferred[field] = extra[field];
+  });
+  if((!preferred.categories || !preferred.categories.length) && extra.categories){
+    preferred.categories = extra.categories;
+  }
+  return preferred;
+}
+/* Essaie les catalogues dans l'ordre ; un catalogue en panne (quota
+   Google Books, 404…) ne bloque pas les suivants. Ne rejette que si
+   tous les catalogues ont échoué sans répondre. */
+function searchCatalogues(attempts){
+  var failures = 0;
+  function next(i){
+    if(i >= attempts.length){
+      if(failures === attempts.length && attempts.length){
+        throw new Error("Aucun catalogue n'a répondu");
+      }
+      return [];
+    }
+    return attempts[i]().then(function(results){
+      if(results && results.length) return results;
+      return next(i + 1);
+    }, function(){
+      failures++;
+      return next(i + 1);
+    });
+  }
+  return next(0);
+}
 function searchBooks(query){
   var isbn = isIsbn(query) ? cleanIsbn(query) : "";
-  var q = isbn ? "isbn:" + isbn : query;
-  return googleSearch(q, 12, false)
-    .catch(function(){ return []; })
-    .then(function(results){
-      if(results.length) return results;
-      return openLibrarySearch(query, isbn).catch(function(){ return []; });
-    })
-    .then(dedupe);
+  if(isbn){
+    /* Inventaire d'abord pour les éditions françaises ; si sa fiche est
+       incomplète (pas d'auteur), Google Books / Open Library complètent. */
+    var inventaire = null;
+    return inventaireIsbn(isbn)
+      .catch(function(){ return null; })
+      .then(function(results){
+        if(results && results.length && results[0].author) return results;
+        inventaire = (results && results[0]) || null;
+        return searchCatalogues([
+          function(){ return googleSearch("isbn:" + isbn, 12, false); },
+          function(){ return openLibrarySearch(query, isbn); }
+        ]).then(function(other){
+          if(other.length){
+            return [mergeBookInfo(other[0], inventaire)].concat(other.slice(1));
+          }
+          return inventaire ? [inventaire] : [];
+        }, function(err){
+          if(inventaire) return [inventaire];
+          throw err;
+        });
+      })
+      .then(dedupe);
+  }
+  return searchCatalogues([
+    function(){ return googleSearch(query, 12, false); },
+    function(){ return openLibrarySearch(query, ""); },
+    function(){ return inventaireTitleSearch(query); }
+  ]).then(dedupe);
 }
 
 /* ================= Résultats de recherche ================= */
@@ -715,9 +941,14 @@ function renderSearchResults(query){
   var area = document.getElementById("searchArea");
   var banners = localMatches(query).map(function(b){ return alreadyBanner(b, b); }).join("");
   if(!searchResults.length){
+    var isbn = isIsbn(query) ? cleanIsbn(query) : "";
     area.innerHTML = banners +
       '<div class="empty"><div class="big">Aucun livre trouvé</div>' +
-      "Vérifiez l'orthographe du titre, essayez le numéro ISBN sous le code-barres, ou ajoutez le livre à la main ci-dessous.</div>";
+      (isbn
+        ? "Le numéro ISBN " + esc(isbn) + " n'a été trouvé dans aucun des catalogues en ligne consultés (Inventaire, Google Books, Open Library). " +
+          "Vérifiez les chiffres sous le code-barres, ou ajoutez le livre à la main : le numéro ISBN est déjà noté dans le formulaire."
+        : "Vérifiez l'orthographe du titre, essayez le numéro ISBN sous le code-barres, ou ajoutez le livre à la main.") +
+      '<div class="row" style="margin-top:16px"><button class="btn primary" data-act="manual">Ajouter ce livre à la main</button></div></div>';
     return;
   }
   area.innerHTML = banners + searchResults.map(function(b, i){
@@ -749,6 +980,13 @@ function renderSearchResults(query){
 document.getElementById("searchArea").addEventListener("click", function(ev){
   var btn = ev.target.closest("[data-act]");
   if(!btn) return;
+  if(btn.dataset.act === "manual"){
+    var query = document.getElementById("searchInput").value;
+    if(isIsbn(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
+    document.getElementById("manualCard").scrollIntoView({behavior:"smooth", block:"start"});
+    document.getElementById("mTitle").focus({preventScroll:true});
+    return;
+  }
   var i = Number(btn.dataset.i), b = searchResults[i];
   if(!b) return;
   var act = btn.dataset.act;
@@ -777,12 +1015,16 @@ function addBook(b, status, rating){
     if(status === "lu" && !existing.readAt) existing.readAt = Date.now();
     if(!existing.cover && b.cover) existing.cover = b.cover;
     if(!existing.isbn && b.isbn) existing.isbn = b.isbn;
+    if(!existing.publisher && b.publisher) existing.publisher = b.publisher;
+    if(!existing.author && b.author) existing.author = b.author;
+    if(!existing.year && b.year) existing.year = b.year;
     if(!existing.comment && b.comment) existing.comment = b.comment;
     if((!existing.categories || !existing.categories.length) && b.categories) existing.categories = b.categories;
     toast(status === "lu" ? "« " + existing.title + " » est noté comme lu" + (rating ? " (" + rating + " ★)" : "") : "« " + existing.title + " » est dans votre liste À lire");
   } else {
     books.unshift({
       id: uid(), title: b.title, author: b.author || "", year: b.year || "",
+      publisher: b.publisher || "",
       cover: b.cover || "", categories: b.categories || [], isbn: b.isbn || "",
       comment: b.comment || "",
       rating: rating || 0, status: status, addedAt: Date.now(),
@@ -800,6 +1042,7 @@ function runSearch(query){
   if(!query || searching) return;
   searching = true;
   pendingRate = null;
+  if(isIsbn(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
   var area = document.getElementById("searchArea");
   var local = localMatches(query);
   area.innerHTML = local.map(function(b){ return alreadyBanner(b, b); }).join("") +
@@ -812,8 +1055,11 @@ function runSearch(query){
     searching = false;
     searchResults = [];
     area.innerHTML = local.map(function(b){ return alreadyBanner(b, b); }).join("") +
-      '<div class="empty"><div class="big">Pas de connexion internet</div>' +
-      "La recherche en ligne n'a pas abouti. Vérifiez la connexion, puis réessayez, ou ajoutez le livre à la main ci-dessous.</div>";
+      '<div class="empty"><div class="big">Les catalogues en ligne ne répondent pas</div>' +
+      "La recherche n'a pas abouti : vérifiez la connexion internet, puis réessayez. " +
+      "Vous pouvez aussi ajouter le livre à la main" +
+      (isIsbn(query) ? ", le numéro ISBN " + esc(cleanIsbn(query)) + " est déjà noté dans le formulaire" : "") + "." +
+      '<div class="row" style="margin-top:16px"><button class="btn primary" data-act="manual">Ajouter ce livre à la main</button></div></div>';
   });
 }
 document.getElementById("searchForm").addEventListener("submit", function(ev){
@@ -1049,7 +1295,8 @@ document.getElementById("manualForm").addEventListener("submit", function(ev){
     author: document.getElementById("mAuthor").value.trim(),
     year: document.getElementById("mYear").value.trim(),
     comment: document.getElementById("mComment").value.trim(),
-    cover: "", categories: [], isbn: ""
+    cover: "", categories: [], publisher: "",
+    isbn: cleanIsbn(document.getElementById("mIsbn").value)
   };
   var existing = findExisting(b);
   if(existing && existing.status === "lu" && manualStatus === "lu"){
@@ -1253,7 +1500,7 @@ function loadSuggestions(){
     var author = (b.author || "").split(",")[0].trim();
     if(author && !seenAuthor[norm(author)] && queries.length < 6){
       seenAuthor[norm(author)] = true;
-      queries.push({q:'inauthor:"' + author + '"', reason:"Du même auteur que « " + b.title + " », que vous avez aimé"});
+      queries.push({q:'inauthor:"' + author + '"', author:author, reason:"Du même auteur que « " + b.title + " », que vous avez aimé"});
     }
   });
   favs.forEach(function(b){
@@ -1270,7 +1517,21 @@ function loadSuggestions(){
   queries.forEach(function(item){
     chain = chain.then(function(){
       return googleSearch(item.q, 8, true)
-        .catch(function(){ return googleSearch(item.q, 8, false).catch(function(){ return []; }); })
+        .catch(function(){ return []; })
+        .then(function(results){
+          if(results.length) return results;
+          return googleSearch(item.q, 8, false).catch(function(){ return []; });
+        })
+        .then(function(results){
+          if(results.length || !item.author) return results;
+          /* Google Books muet (quota) : repli Inventaire par nom d'auteur */
+          return inventaireTitleSearch(item.author).then(function(found){
+            var surname = norm(item.author).split(" ").pop();
+            return found.filter(function(r){
+              return norm(r.author).indexOf(surname) !== -1;
+            });
+          }).catch(function(){ return []; });
+        })
         .then(function(results){
           results.forEach(function(r){ r.reason = item.reason; collected.push(r); });
         });
@@ -1388,7 +1649,8 @@ document.getElementById("importFile").addEventListener("change", function(ev){
       pendingImport = arr.filter(function(b){ return b && b.title; }).map(function(b){
         return {
           id: b.id || uid(), title: String(b.title), author: b.author || "",
-          year: b.year || "", cover: b.cover || "", categories: b.categories || [],
+          year: b.year || "", publisher: b.publisher || "",
+          cover: b.cover || "", categories: b.categories || [],
           isbn: b.isbn || "", comment: b.comment || "",
           rating: Math.min(5, Math.max(0, Number(b.rating) || 0)),
           status: b.status === "lu" ? "lu" : "a-lire",
