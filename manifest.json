@@ -1,0 +1,54 @@
+{
+  "background_color": "#faf3e7",
+  "categories": [
+    "books",
+    "lifestyle"
+  ],
+  "description": "Scannez le code-barres d'un livre, notez-le de 1 à 5 étoiles et retrouvez toutes vos lectures, avec une alerte si vous l'avez déjà lu.",
+  "dir": "ltr",
+  "display": "standalone",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "id": ".",
+  "lang": "fr",
+  "name": "Mes livres lus",
+  "orientation": "portrait",
+  "scope": ".",
+  "short_name": "Mes livres",
+  "shortcuts": [
+    {
+      "description": "Scanner ou chercher un livre à ajouter",
+      "icons": [
+        {
+          "src": "icon.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ],
+      "name": "Ajouter un livre",
+      "short_name": "Ajouter",
+      "url": "./#ajouter"
+    },
+    {
+      "description": "Voir la liste des livres déjà lus",
+      "icons": [
+        {
+          "src": "icon.svg",
+          "sizes": "any",
+          "type": "image/svg+xml"
+        }
+      ],
+      "name": "Mes livres lus",
+      "short_name": "Lus",
+      "url": "./#lus"
+    }
+  ],
+  "start_url": ".",
+  "theme_color": "#b0512c"
+}

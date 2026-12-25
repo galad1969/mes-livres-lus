@@ -1,0 +1,1432 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<meta name="description" content="Scannez le code-barres d'un livre, notez-le de 1 à 5 étoiles et retrouvez toutes vos lectures, avec une alerte si vous l'avez déjà lu." />
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#b0512c" />
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1e1712" />
+<link rel="manifest" href="manifest.json" />
+<link rel="icon" type="image/png" sizes="192x192" href="icon.svg" />
+<link rel="apple-touch-icon" sizes="180x180" href="icon.svg" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Mes livres" />
+<title>Mes livres lus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Lora:ital,wght@0,500;0,600;0,700;1,500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --bg:#faf3e7; --surface:#fffdf8; --surface2:#f6ecdb; --ink:#3b2a20; --muted:#85705f;
+    --accent:#b0512c; --accent-ink:#ffffff; --accent-soft:#f7e3d5;
+    --green:#2e7d5b; --green-soft:#e3f0e7; --gold:#d99a26; --border:#ead9c3;
+    --danger:#b3261e; --shadow:0 10px 28px rgba(93,58,32,.13);
+    --radius:18px;
+  }
+  @media (prefers-color-scheme: dark){
+    :root{
+      --bg:#1e1712; --surface:#2b2019; --surface2:#382a20; --ink:#f6ecdd; --muted:#c4ab92;
+      --accent:#e08a63; --accent-ink:#33190c; --accent-soft:#45301f;
+      --green:#5cc79a; --green-soft:#1d3a2d; --gold:#f0b84a; --border:#4a3828;
+      --danger:#ff9d94; --shadow:0 10px 28px rgba(0,0,0,.5);
+    }
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--bg); color:var(--ink);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+    font-size:17px; line-height:1.45;
+    padding-bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 24px);
+  }
+  .wrap{max-width:760px;margin:0 auto;padding:18px 16px 8px}
+  h1,h2,h3{font-family:"Lora",Georgia,serif;line-height:1.15;margin:0}
+  button{font:inherit;cursor:pointer}
+  input,select,textarea{font:inherit;color:var(--ink)}
+  button,input,select{min-height:48px}
+  :focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+
+  /* ---------- En-tête ---------- */
+  .hero{padding:10px 2px 4px}
+  .hero h1{font-size:2rem;font-weight:700}
+  .hero p{margin:6px 0 0;color:var(--muted);font-size:1.02rem}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:18px 0 4px}
+  .stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:12px 8px;text-align:center}
+  .stat b{display:block;font-family:"Lora",Georgia,serif;font-size:1.55rem;line-height:1.1}
+  .stat span{color:var(--muted);font-size:.85rem}
+
+  /* ---------- Onglets ---------- */
+  .tabs{
+    position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:6px;
+    padding:12px 0 10px;background:var(--bg);
+  }
+  .tab{
+    flex:1 1 auto;border:1.5px solid var(--border);background:var(--surface);color:var(--ink);
+    border-radius:999px;padding:10px 12px;font-weight:600;font-size:.95rem;white-space:nowrap;
+  }
+  .tab[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .tab .count{opacity:.75;font-weight:500}
+  section.view{display:none}
+  section.view.active{display:block}
+
+  /* ---------- Cartes et boutons ---------- */
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:18px;margin:14px 0;box-shadow:var(--shadow)}
+  .card h2{font-size:1.3rem;margin-bottom:6px}
+  .card .hint{color:var(--muted);margin:0 0 14px}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:9px;
+    border:1.5px solid var(--border);background:var(--surface);color:var(--ink);
+    border-radius:14px;padding:12px 18px;font-weight:600;text-decoration:none;text-align:center;
+  }
+  .btn svg{flex:0 0 auto}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+  .btn.green{background:var(--green);border-color:var(--green);color:#fff}
+  @media (prefers-color-scheme: dark){.btn.green{color:#0b241c}}
+  .btn.big{width:100%;font-size:1.12rem;padding:16px 18px;border-radius:16px}
+  .btn.small{min-height:44px;padding:8px 14px;font-size:.93rem;border-radius:12px}
+  .btn.danger{color:var(--danger);border-color:var(--danger);background:transparent}
+  .btn:disabled{opacity:.55;cursor:default}
+  .row{display:flex;gap:10px;flex-wrap:wrap}
+  .row .btn{flex:1}
+  .field{width:100%;border:1.5px solid var(--border);background:var(--surface2);border-radius:14px;padding:13px 15px;font-size:1.05rem}
+  label.lbl{display:block;font-weight:600;margin:14px 0 6px}
+  label.lbl:first-child{margin-top:0}
+
+  /* ---------- Scanner ---------- */
+  #scannerBox{display:none;margin-top:14px}
+  #scannerBox.open{display:block}
+  .videoFrame{position:relative;border-radius:16px;overflow:hidden;background:#000;aspect-ratio:4/3}
+  .videoFrame video{width:100%;height:100%;object-fit:cover;display:block}
+  .scanGuide{
+    position:absolute;inset:22% 8%;border:3px solid rgba(255,255,255,.9);border-radius:14px;
+    box-shadow:0 0 0 999px rgba(0,0,0,.35);pointer-events:none;
+  }
+  .scanMsg{margin:12px 0 0;color:var(--muted)}
+  .scanMsg.error{color:var(--danger);font-weight:600}
+
+  /* ---------- Bandeau déjà lu ---------- */
+  .already{
+    border-radius:16px;padding:16px 18px;margin:14px 0;font-size:1.08rem;
+    background:var(--green);color:#fff;box-shadow:var(--shadow);
+  }
+  @media (prefers-color-scheme: dark){.already{color:#0b241c}}
+  .already .big{font-family:"Lora",Georgia,serif;font-size:1.45rem;font-weight:700;display:flex;align-items:center;gap:10px}
+  .already p{margin:6px 0 0}
+  .already .stars{color:var(--gold);font-size:1.5rem;letter-spacing:2px}
+  .already.wishlist{background:var(--surface2);color:var(--ink);border:2px dashed var(--accent)}
+  .already.wishlist .big{color:var(--accent)}
+
+  /* ---------- Livres ---------- */
+  .book{display:flex;gap:15px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:15px;margin:12px 0;box-shadow:var(--shadow)}
+  .cover{flex:0 0 82px;width:82px;height:122px;border-radius:8px;overflow:hidden;background:var(--accent-soft);display:flex;align-items:center;justify-content:center;position:relative}
+  .cover img{width:100%;height:100%;object-fit:cover;display:block}
+  .cover .initial{font-family:"Lora",Georgia,serif;font-size:2rem;font-weight:700;color:var(--accent)}
+  .bookBody{flex:1;min-width:0}
+  .bookTitle{font-family:"Lora",Georgia,serif;font-weight:700;font-size:1.13rem;line-height:1.25}
+  .bookAuthor{color:var(--muted);margin-top:2px}
+  .bookMeta{color:var(--muted);font-size:.9rem;margin-top:4px}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+  .chip{background:var(--surface2);border:1px solid var(--border);border-radius:999px;padding:3px 10px;font-size:.82rem;color:var(--muted)}
+  .reason{margin-top:8px;font-size:.93rem;color:var(--accent);font-weight:600}
+  .bookActions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+  .bookActions .btn{flex:1 1 auto}
+  .statusTag{display:inline-block;border-radius:999px;padding:2px 11px;font-size:.83rem;font-weight:700;margin-top:7px}
+  .statusTag.lu{background:var(--green-soft);color:var(--green)}
+  .statusTag.alire{background:var(--accent-soft);color:var(--accent)}
+
+  /* ---------- Étoiles ---------- */
+  .starsRow{display:flex;align-items:center;gap:2px;margin-top:8px}
+  .starBtn{background:none;border:none;padding:4px 3px;min-height:44px;min-width:40px;font-size:1.85rem;line-height:1;color:var(--border)}
+  .starBtn.on{color:var(--gold)}
+  .starsStatic{color:var(--gold);font-size:1.3rem;letter-spacing:2px;margin-top:6px}
+  .starsStatic .off{color:var(--border)}
+  .ratePrompt{margin-top:12px;background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:13px 15px}
+  .ratePrompt p{margin:0 0 4px;font-weight:600}
+  .ratePrompt .starBtn{font-size:2.3rem;min-width:48px}
+
+  /* ---------- Divers ---------- */
+  .empty{text-align:center;color:var(--muted);padding:34px 18px}
+  .empty .big{font-family:"Lora",Georgia,serif;font-size:1.3rem;color:var(--ink);margin-bottom:6px}
+  .toolbar{display:flex;gap:10px;margin:14px 0 4px;flex-wrap:wrap}
+  .toolbar .field{flex:2 1 180px}
+  .toolbar select{flex:1 1 150px}
+  .distRow{display:flex;align-items:center;gap:10px;margin:6px 0;font-size:.95rem}
+  .distRow .lab{flex:0 0 74px;color:var(--gold);letter-spacing:1px}
+  .distBar{flex:1;height:12px;border-radius:999px;background:var(--surface2);overflow:hidden}
+  .distBar i{display:block;height:100%;background:var(--gold);border-radius:999px}
+  .distRow .n{flex:0 0 34px;text-align:right;color:var(--muted)}
+  .toast{
+    position:fixed;left:50%;bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 18px);
+    transform:translate(-50%,20px);background:var(--ink);color:var(--bg);
+    padding:13px 20px;border-radius:999px;font-weight:600;opacity:0;pointer-events:none;
+    transition:opacity .25s,transform .25s;z-index:50;max-width:92vw;text-align:center;box-shadow:var(--shadow);
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .loading{text-align:center;color:var(--muted);padding:22px}
+  .spinner{width:34px;height:34px;border:4px solid var(--border);border-top-color:var(--accent);border-radius:50%;margin:0 auto 10px;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion: reduce){.spinner{animation:none}html{scroll-behavior:auto}}
+  .importChoice{display:none;margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:15px}
+  .importChoice.open{display:block}
+  footer{color:var(--muted);text-align:center;font-size:.88rem;padding:22px 10px 6px}
+  .hero h1{border-bottom:3px solid var(--gold);display:inline-block;padding-bottom:4px}
+  .cover{box-shadow:4px 6px 16px rgba(93,58,32,.28)}
+  .tab{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+  .tab .short{display:none}
+  .filterRow{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 2px}
+  .filterChip{border:1.5px solid var(--border);background:var(--surface);color:var(--ink);border-radius:999px;padding:9px 16px;font-weight:600;min-height:44px}
+  .filterChip[aria-pressed="true"]{background:var(--gold);border-color:var(--gold);color:#3a2703}
+  .badgeHeart{display:inline-block;background:var(--gold);color:#3a2703;border-radius:999px;padding:3px 12px;font-size:.85rem;font-weight:700;margin:7px 0 0 8px;vertical-align:middle}
+  .dateRow{display:flex;align-items:center;gap:9px;margin-top:10px;color:var(--muted);font-size:.95rem}
+  .dateRow input{border:1.5px solid var(--border);background:var(--surface2);border-radius:10px;padding:7px 10px;min-height:44px}
+  .commentBox{width:100%;margin-top:10px;border:1.5px solid var(--border);background:var(--surface2);border-radius:12px;padding:10px 12px;resize:vertical;font-size:.98rem}
+  .empty svg{margin:0 auto 10px;display:block}
+  .celebration{position:fixed;inset:0;z-index:60;pointer-events:none;display:flex;align-items:center;justify-content:center}
+  .celebration .pop{
+    background:var(--surface);border:2px solid var(--gold);border-radius:22px;padding:22px 30px;text-align:center;
+    box-shadow:var(--shadow);animation:popIn .45s cubic-bezier(.2,1.6,.4,1) both;
+  }
+  .celebration .heart{font-size:2.6rem;color:var(--accent);line-height:1}
+  .celebration .pop b{font-family:"Lora",Georgia,serif;font-size:1.4rem;display:block;margin-top:6px}
+  .celebration .pop span{color:var(--muted)}
+  .celebration .particle{position:absolute;top:-4vh;color:var(--gold);animation:fall 2.4s ease-in both}
+  @keyframes popIn{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+  @keyframes fall{to{transform:translateY(112vh) rotate(340deg);opacity:.15}}
+  @media (prefers-reduced-motion: reduce){
+    .celebration .particle{display:none}
+    .celebration .pop{animation:none}
+  }
+  /* Navigation basse sur téléphone */
+  @media (max-width:720px){
+    body{padding-bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 104px)}
+    .tabs{
+      position:fixed;left:0;right:0;bottom:0;top:auto;z-index:40;flex-wrap:nowrap;gap:2px;
+      padding:8px 8px calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 8px);
+      background:var(--surface);border-top:1px solid var(--border);
+      box-shadow:0 -8px 26px rgba(93,58,32,.16);
+    }
+    .tab{flex:1;border:none;background:transparent;border-radius:14px;padding:7px 2px;font-size:.72rem;flex-direction:column;gap:3px;min-height:58px}
+    .tab .full{display:none}
+    .tab .short{display:inline}
+    .tab[aria-selected="true"]{background:var(--accent-soft);color:var(--accent)}
+    .toast{bottom:calc(max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)) + 96px)}
+  }
+  /* Installation sur l'écran d'accueil */
+  .installCard{border:2px solid var(--gold)}
+  .installHead{display:flex;gap:14px;align-items:center;margin-bottom:12px}
+  .installHead img{width:58px;height:58px;border-radius:14px;flex:0 0 auto;box-shadow:var(--shadow)}
+  .installHead h2{margin-bottom:2px}
+  .installHead p{margin:0;color:var(--muted)}
+  .installHelp{display:none;margin-top:14px;background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:15px 17px}
+  .installHelp.open{display:block}
+  .installHelp ol{margin:8px 0;padding-left:22px}
+  .installHelp li{margin:7px 0}
+  .installHelp p{margin:10px 0 0}
+  .installLinks{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+  .linkBtn{background:none;border:none;color:var(--accent);font-weight:600;text-decoration:underline;padding:10px 6px;min-height:44px}
+  @media (min-width:640px){
+    .hero h1{font-size:2.4rem}
+    .cover{flex-basis:92px;width:92px;height:136px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="hero">
+    <h1>Bonjour Wanda</h1>
+    <p>Scannez un livre, notez-le, et retrouvez toutes vos lectures d'un coup d'œil. En librairie, l'application vous dira tout de suite si vous l'avez déjà lu.</p>
+    <div class="stats" id="stats"></div>
+  </header>
+
+  <nav class="tabs" role="tablist" aria-label="Sections">
+    <button class="tab" role="tab" data-tab="ajouter" aria-selected="true" aria-label="Ajouter un livre">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      <span class="full">Ajouter</span><span class="short">Ajouter</span>
+    </button>
+    <button class="tab" role="tab" data-tab="lus" aria-selected="false" aria-label="Mes livres lus">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5v15zM4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg>
+      <span class="full">Mes livres lus <span class="count" id="countLus"></span></span><span class="short">Lus</span>
+    </button>
+    <button class="tab" role="tab" data-tab="alire" aria-selected="false" aria-label="À lire">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-6-4.5L6 21z"/></svg>
+      <span class="full">À lire <span class="count" id="countAlire"></span></span><span class="short">À lire</span>
+    </button>
+    <button class="tab" role="tab" data-tab="gout" aria-selected="false" aria-label="Dans le même goût">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>
+      <span class="full">Dans le même goût</span><span class="short">Idées</span>
+    </button>
+    <button class="tab" role="tab" data-tab="sauvegarde" aria-selected="false" aria-label="Sauvegarde">
+      <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16"/></svg>
+      <span class="full">Sauvegarde</span><span class="short">Sauvegarde</span>
+    </button>
+  </nav>
+
+  <!-- ============ AJOUTER ============ -->
+  <section class="view active" id="view-ajouter">
+    <div class="card installCard" id="installCard">
+      <div class="installHead">
+        <img src="data:image/png;base64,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" alt="" width="58" height="58" />
+        <div>
+          <h2>Installer l'application</h2>
+          <p>Mettez « Mes livres lus » sur l'écran d'accueil du téléphone, comme une vraie application, en plein écran et sans barre d'adresse.</p>
+        </div>
+      </div>
+      <button class="btn primary big" id="btnInstall">
+        <svg width="25" height="25" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="2.5" width="10" height="19" rx="2.5"/><path d="M12 7v7m0 0 3-3m-3 3-3-3M10.8 18.6h2.4"/></svg>
+        Installer l'application
+      </button>
+      <div class="installLinks">
+        <button class="linkBtn" id="btnInstallHelp" aria-expanded="false">Comment faire, pas à pas ?</button>
+        <button class="linkBtn" id="btnInstallHide">C'est déjà fait, masquer</button>
+      </div>
+      <div class="installHelp" id="installHelp">
+        <strong>Sur Android, avec Chrome :</strong>
+        <ol>
+          <li>Touchez le bouton « Installer l'application » ci-dessus et confirmez, si le téléphone le propose.</li>
+          <li>Sinon, touchez le menu <strong>⋮</strong> en haut à droite de Chrome.</li>
+          <li>Choisissez <strong>« Installer l'application »</strong> (ou « Ajouter à l'écran d'accueil »), puis confirmez.</li>
+          <li>L'icône du livre apparaît sur l'écran d'accueil : touchez-la pour ouvrir l'application en plein écran.</li>
+        </ol>
+        <strong>Sur iPhone, avec Safari :</strong>
+        <ol>
+          <li>Touchez le bouton Partager, puis <strong>« Sur l'écran d'accueil »</strong>, puis « Ajouter ».</li>
+        </ol>
+        <p>Bon à savoir : l'installation, comme le scan par caméra, ne fonctionne que depuis le <strong>lien internet</strong> de l'application. Le fichier HTML seul, gardé sur le téléphone, ne peut ni s'installer ni utiliser la caméra. Vos livres et vos notes restent conservés sur ce téléphone, installée ou non ; pensez à l'export de sauvegarde dans l'onglet Sauvegarde.</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Scanner le code-barres</h2>
+      <p class="hint">Pointez l'appareil photo vers le code-barres au dos du livre : le titre, l'auteur et la couverture seront retrouvés sur internet.</p>
+      <button class="btn primary big" id="btnScan">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M14.5 8v8M18 8v8"/></svg>
+        Scanner avec l'appareil photo
+      </button>
+      <div id="scannerBox">
+        <div class="videoFrame">
+          <video id="scanVideo" playsinline muted></video>
+          <div class="scanGuide"></div>
+        </div>
+        <p class="scanMsg" id="scanMsg">Cadrez le code-barres dans le rectangle…</p>
+        <div class="row" style="margin-top:12px">
+          <button class="btn" id="btnStopScan">Arrêter la caméra</button>
+        </div>
+      </div>
+      <p class="scanMsg" id="scanFallback" hidden></p>
+    </div>
+
+    <div class="card">
+      <h2>Chercher un livre</h2>
+      <p class="hint">Tapez le titre, le nom de l'auteur, ou le numéro ISBN imprimé sous le code-barres.</p>
+      <form id="searchForm">
+        <input class="field" id="searchInput" type="search" autocomplete="off"
+               placeholder="Ex. : L'Étranger, Camus, ou 9782070360024" aria-label="Titre, auteur ou numéro ISBN" />
+        <div class="row" style="margin-top:12px">
+          <button class="btn primary" type="submit">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.8-3.8"/></svg>
+            Rechercher
+          </button>
+          <button class="btn" type="button" id="btnVoice" hidden>
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>
+            Dicter le titre
+          </button>
+        </div>
+      </form>
+      <div id="searchArea"></div>
+    </div>
+
+    <div class="card">
+      <h2>Ajouter à la main</h2>
+      <p class="hint">Si le livre reste introuvable sur internet, notez-le vous-même.</p>
+      <form id="manualForm">
+        <label class="lbl" for="mTitle">Titre du livre *</label>
+        <input class="field" id="mTitle" required placeholder="Titre" />
+        <label class="lbl" for="mAuthor">Auteur</label>
+        <input class="field" id="mAuthor" placeholder="Nom de l'auteur" />
+        <label class="lbl" for="mYear">Année (facultatif)</label>
+        <input class="field" id="mYear" inputmode="numeric" placeholder="Ex. : 2024" />
+        <label class="lbl">Votre note</label>
+        <div class="starsRow" id="manualStars" role="radiogroup" aria-label="Note de 1 à 5"></div>
+        <label class="lbl" for="mComment">Ce que j'en ai pensé (facultatif)</label>
+        <textarea class="field" id="mComment" rows="2" placeholder="Quelques mots pour vous en souvenir…"></textarea>
+        <div class="row" style="margin-top:14px">
+          <button class="btn green" type="submit" data-status="lu">Je l'ai lu</button>
+          <button class="btn" type="submit" data-status="a-lire">À lire plus tard</button>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- ============ LUS ============ -->
+  <section class="view" id="view-lus">
+    <div id="reportArea"></div>
+    <div class="toolbar">
+      <input class="field" id="filterLus" type="search" placeholder="Retrouver un titre, un auteur…" aria-label="Filtrer mes livres lus" />
+      <select class="field" id="sortLus" aria-label="Trier">
+        <option value="recent">Plus récents d'abord</option>
+        <option value="note">Meilleures notes</option>
+        <option value="titre">Titre de A à Z</option>
+        <option value="auteur">Auteur de A à Z</option>
+      </select>
+    </div>
+    <div class="filterRow" id="ratingFilter" role="group" aria-label="Filtrer par note">
+      <button class="filterChip" data-rf="all" aria-pressed="true">Tous</button>
+      <button class="filterChip" data-rf="45" aria-pressed="false">4 et 5 étoiles</button>
+      <button class="filterChip" data-rf="5" aria-pressed="false">♥ Coups de cœur</button>
+    </div>
+    <div id="listLus"></div>
+  </section>
+
+  <!-- ============ À LIRE ============ -->
+  <section class="view" id="view-alire">
+    <div id="listAlire"></div>
+  </section>
+
+  <!-- ============ MÊME GOÛT ============ -->
+  <section class="view" id="view-gout">
+    <div class="card">
+      <h2>Dans le même goût</h2>
+      <p class="hint">Des idées de lecture d'après les livres que vous avez notés 4 ou 5 étoiles : même auteur ou même genre, et que vous n'avez pas encore lus.</p>
+      <button class="btn primary big" id="btnSuggest">Trouver des idées de lecture</button>
+    </div>
+    <div id="suggestArea"></div>
+  </section>
+
+  <!-- ============ SAUVEGARDE ============ -->
+  <section class="view" id="view-sauvegarde">
+    <div class="card">
+      <h2>Ma sauvegarde</h2>
+      <p class="hint">Vos livres sont conservés sur ce téléphone. Exportez régulièrement une sauvegarde pour ne rien perdre en cas de changement d'appareil : vous pourrez l'envoyer vers Google Drive, par e-mail, ou la garder dans vos fichiers, puis l'importer sur le nouveau téléphone.</p>
+      <button class="btn primary big" id="btnExport">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0 4.5-4.5M12 15 7.5 10.5M4 19h16"/></svg>
+        Exporter ma sauvegarde (JSON)
+      </button>
+      <div class="row" style="margin-top:12px">
+        <button class="btn" id="btnShare" hidden>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5" r="2.5"/><circle cx="18" cy="19" r="2.5"/><path d="m8.2 10.8 7.6-4.6M8.2 13.2l7.6 4.6"/></svg>
+          Partager la sauvegarde
+        </button>
+      </div>
+      <div style="margin-top:22px">
+        <button class="btn big" id="btnImport">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 19h16"/></svg>
+          Importer une sauvegarde
+        </button>
+        <input type="file" id="importFile" accept=".json,application/json" hidden />
+        <div class="importChoice" id="importChoice"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Sur ce téléphone</h2>
+      <p class="hint" id="storageInfo" style="margin-bottom:0"></p>
+    </div>
+  </section>
+
+  <footer>Mes livres lus — vos lectures restent sur votre téléphone, sans compte ni inscription.</footer>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ================= Données ================= */
+var LS_KEY = "mes-livres-lus-v1";
+var books = loadBooks();
+
+function loadBooks(){
+  try{
+    var raw = localStorage.getItem(LS_KEY);
+    if(!raw) return [];
+    var data = JSON.parse(raw);
+    var arr = Array.isArray(data) ? data : (data.books || []);
+    return arr.filter(function(b){ return b && b.title; });
+  }catch(e){ return []; }
+}
+function saveBooks(){
+  try{ localStorage.setItem(LS_KEY, JSON.stringify({version:1, books:books})); }
+  catch(e){ toast("Impossible d'enregistrer sur ce téléphone (mémoire pleine ?)"); }
+}
+function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
+function norm(s){
+  return (s||"").toString().toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"")
+    .replace(/[^a-z0-9]+/g," ").trim();
+}
+function cleanIsbn(s){ return (s||"").toString().replace(/[^0-9Xx]/g,"").toUpperCase(); }
+function isIsbn(s){
+  var c = cleanIsbn(s);
+  return /^97[89]\d{10}$/.test(c) || /^\d{9}[\dX]$/.test(c) || /^\d{13}$/.test(c);
+}
+function findExisting(b){
+  var isbn = cleanIsbn(b.isbn);
+  var key = norm(b.title) + "|" + norm(b.author);
+  for(var i=0;i<books.length;i++){
+    var x = books[i];
+    if(isbn && cleanIsbn(x.isbn) === isbn) return x;
+    if(norm(x.title) + "|" + norm(x.author) === key) return x;
+  }
+  return null;
+}
+function esc(s){
+  return (s==null?"":String(s)).replace(/[&<>"']/g,function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
+  });
+}
+var toastTimer = null;
+function toast(msg){
+  var t = document.getElementById("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ t.classList.remove("show"); }, 3200);
+}
+function starsStatic(n){
+  var out = "";
+  for(var i=1;i<=5;i++) out += '<span class="' + (i<=n?"":"off") + '">★</span>';
+  return '<div class="starsStatic" aria-label="Note : ' + n + ' sur 5">' + out + "</div>";
+}
+function starButtons(current, dataAttr){
+  var out = "";
+  for(var i=1;i<=5;i++){
+    out += '<button type="button" class="starBtn' + (i<=current?" on":"") + '" ' + dataAttr +
+      ' data-star="' + i + '" aria-label="' + i + ' étoile' + (i>1?"s":"") + '">★</button>';
+  }
+  return out;
+}
+function coverHtml(b){
+  var initial = esc((b.title||"?").trim().charAt(0).toUpperCase());
+  var img = b.cover ? '<img src="' + esc(b.cover) + '" alt="Couverture de ' + esc(b.title) + '" loading="lazy" onerror="this.remove()">' : "";
+  return '<div class="cover"><span class="initial">' + initial + "</span>" + img + "</div>";
+}
+function metaLine(b){
+  var parts = [];
+  if(b.year) parts.push(esc(b.year));
+  if(b.isbn) parts.push("ISBN " + esc(b.isbn));
+  return parts.length ? '<div class="bookMeta">' + parts.join(" · ") + "</div>" : "";
+}
+function chipsHtml(b){
+  if(!b.categories || !b.categories.length) return "";
+  return '<div class="chips">' + b.categories.slice(0,3).map(function(c){
+    return '<span class="chip">' + esc(c) + "</span>";
+  }).join("") + "</div>";
+}
+function fmtDate(ts){
+  if(!ts) return "";
+  try{ return new Date(ts).toLocaleDateString("fr-FR",{day:"numeric",month:"long",year:"numeric"}); }
+  catch(e){ return ""; }
+}
+function dateInputValue(ts){
+  if(!ts) return "";
+  var d = new Date(ts);
+  function p(n){ return (n<10?"0":"") + n; }
+  return d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate());
+}
+function booksIllustration(){
+  return '<svg width="150" height="92" viewBox="0 0 150 92" aria-hidden="true">' +
+    '<rect x="14" y="18" width="15" height="58" rx="3" fill="#b0512c"/>' +
+    '<rect x="32" y="10" width="15" height="66" rx="3" fill="#d99a26"/>' +
+    '<rect x="50" y="22" width="14" height="54" rx="3" fill="#2e7d5b"/>' +
+    '<rect x="67" y="14" width="15" height="62" rx="3" fill="#7a4a63" transform="rotate(7 74 76)"/>' +
+    '<rect x="92" y="26" width="34" height="11" rx="3" fill="#b0512c"/>' +
+    '<rect x="96" y="39" width="30" height="11" rx="3" fill="#d99a26"/>' +
+    '<rect x="92" y="52" width="34" height="11" rx="3" fill="#2e7d5b"/>' +
+    '<rect x="6" y="76" width="138" height="7" rx="3" fill="#8a6a4f"/></svg>';
+}
+function celebrate(title){
+  var old = document.querySelector(".celebration");
+  if(old) old.remove();
+  var box = document.createElement("div");
+  box.className = "celebration";
+  var particles = "";
+  for(var i=0;i<26;i++){
+    var left = Math.round(Math.random()*96);
+    var delay = (Math.random()*0.7).toFixed(2);
+    var size = 14 + Math.round(Math.random()*18);
+    var glyph = i % 3 === 0 ? "♥" : "★";
+    var color = i % 3 === 0 ? "var(--accent)" : "var(--gold)";
+    particles += '<span class="particle" style="left:' + left + '%;animation-delay:' + delay +
+      's;font-size:' + size + 'px;color:' + color + '">' + glyph + "</span>";
+  }
+  box.innerHTML = particles + '<div class="pop"><div class="heart">♥</div><b>Coup de cœur !</b>' +
+    "<span>« " + esc(title) + " » · 5 étoiles</span></div>";
+  document.body.appendChild(box);
+  setTimeout(function(){ box.remove(); }, 2700);
+}
+
+/* ================= Onglets ================= */
+var tabs = document.querySelectorAll(".tab");
+tabs.forEach(function(tab){
+  tab.addEventListener("click", function(){ showTab(tab.dataset.tab); });
+});
+function showTab(name){
+  tabs.forEach(function(t){ t.setAttribute("aria-selected", t.dataset.tab===name ? "true" : "false"); });
+  document.querySelectorAll("section.view").forEach(function(s){
+    s.classList.toggle("active", s.id === "view-" + name);
+  });
+  window.scrollTo({top:0});
+  if(name === "gout") maybeAutoSuggest();
+}
+
+/* ================= Statistiques ================= */
+function renderStats(){
+  var lus = books.filter(function(b){return b.status==="lu";});
+  var alire = books.filter(function(b){return b.status!=="lu";});
+  var noted = lus.filter(function(b){return b.rating>0;});
+  var moy = noted.length ? (noted.reduce(function(s,b){return s+b.rating;},0)/noted.length) : 0;
+  document.getElementById("stats").innerHTML =
+    '<div class="stat"><b>' + lus.length + '</b><span>livre' + (lus.length>1?"s":"") + ' lu' + (lus.length>1?"s":"") + "</span></div>" +
+    '<div class="stat"><b>' + alire.length + '</b><span>à lire</span></div>' +
+    '<div class="stat"><b>' + (moy ? moy.toFixed(1).replace(".",",") + " ★" : "—") + "</b><span>note moyenne</span></div>";
+  document.getElementById("countLus").textContent = lus.length ? "(" + lus.length + ")" : "";
+  document.getElementById("countAlire").textContent = alire.length ? "(" + alire.length + ")" : "";
+  document.getElementById("storageInfo").textContent =
+    books.length === 0
+      ? "Aucun livre pour le moment. Scannez votre premier livre dans l'onglet Ajouter."
+      : books.length + " livre" + (books.length>1?"s":"") + " conservé" + (books.length>1?"s":"") +
+        " sur cet appareil (" + lus.length + " lu" + (lus.length>1?"s":"") + ", " + alire.length + " à lire).";
+  renderReport(lus);
+}
+function renderReport(lus){
+  var area = document.getElementById("reportArea");
+  if(!lus.length){ area.innerHTML = ""; return; }
+  var counts = [0,0,0,0,0,0];
+  lus.forEach(function(b){ if(b.rating>=1 && b.rating<=5) counts[b.rating]++; });
+  var max = Math.max.apply(null, counts.concat([1]));
+  var rows = "";
+  for(var i=5;i>=1;i--){
+    rows += '<div class="distRow"><span class="lab">' + "★".repeat(i) + '</span>' +
+      '<span class="distBar"><i style="width:' + Math.round(counts[i]/max*100) + '%"></i></span>' +
+      '<span class="n">' + counts[i] + "</span></div>";
+  }
+  var favs = lus.filter(function(b){return b.rating===5;}).length;
+  area.innerHTML = '<div class="card"><h2>Vos lectures en résumé</h2>' +
+    '<p class="hint">' + lus.length + " livre" + (lus.length>1?"s":"") + " lu" + (lus.length>1?"s":"") +
+    (favs ? ", dont " + favs + " coup" + (favs>1?"s":"") + " de cœur à 5 étoiles" : "") + ".</p>" + rows + "</div>";
+}
+
+/* ================= Recherche internet ================= */
+function mapGoogle(item){
+  var v = item.volumeInfo || {};
+  var isbn = "";
+  (v.industryIdentifiers || []).forEach(function(id){
+    if(id.type === "ISBN_13") isbn = id.identifier;
+    else if(id.type === "ISBN_10" && !isbn) isbn = id.identifier;
+  });
+  var cover = "";
+  if(v.imageLinks) cover = (v.imageLinks.thumbnail || v.imageLinks.smallThumbnail || "").replace(/^http:/,"https:");
+  return {
+    title: v.title || "Sans titre",
+    author: (v.authors || []).join(", "),
+    year: v.publishedDate ? String(v.publishedDate).slice(0,4) : "",
+    cover: cover,
+    categories: v.categories || [],
+    isbn: isbn
+  };
+}
+function mapOpenLibrary(d){
+  return {
+    title: d.title || "Sans titre",
+    author: (d.author_name || []).join(", "),
+    year: d.first_publish_year ? String(d.first_publish_year) : "",
+    cover: d.cover_i ? "https://covers.openlibrary.org/b/id/" + d.cover_i + "-M.jpg" : "",
+    categories: (d.subject || []).slice(0,3),
+    isbn: (d.isbn && d.isbn[0]) || ""
+  };
+}
+function fetchJson(url){
+  return fetch(url).then(function(r){
+    if(!r.ok) throw new Error("HTTP " + r.status);
+    return r.json();
+  });
+}
+function googleSearch(q, max, langFr){
+  var url = "https://www.googleapis.com/books/v1/volumes?q=" + encodeURIComponent(q) +
+    "&maxResults=" + (max||12) + "&printType=books&orderBy=relevance" +
+    (langFr ? "&langRestrict=fr" : "");
+  return fetchJson(url).then(function(data){
+    return (data.items || []).map(mapGoogle);
+  });
+}
+function openLibrarySearch(query, isbn){
+  var url = isbn
+    ? "https://openlibrary.org/search.json?isbn=" + encodeURIComponent(isbn) +
+      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject"
+    : "https://openlibrary.org/search.json?q=" + encodeURIComponent(query) +
+      "&limit=12&fields=title,author_name,first_publish_year,cover_i,isbn,subject";
+  return fetchJson(url).then(function(data){
+    return (data.docs || []).map(mapOpenLibrary);
+  });
+}
+function dedupe(list){
+  var seen = {}, out = [];
+  list.forEach(function(b){
+    var k = cleanIsbn(b.isbn) || (norm(b.title) + "|" + norm(b.author));
+    if(seen[k]) return;
+    seen[k] = true; out.push(b);
+  });
+  return out;
+}
+function searchBooks(query){
+  var isbn = isIsbn(query) ? cleanIsbn(query) : "";
+  var q = isbn ? "isbn:" + isbn : query;
+  return googleSearch(q, 12, false)
+    .catch(function(){ return []; })
+    .then(function(results){
+      if(results.length) return results;
+      return openLibrarySearch(query, isbn).catch(function(){ return []; });
+    })
+    .then(dedupe);
+}
+
+/* ================= Résultats de recherche ================= */
+var searchResults = [];
+var pendingRate = null; /* index du résultat en attente de note */
+
+function alreadyBanner(existing, book){
+  if(!existing) return "";
+  if(existing.status === "lu"){
+    return '<div class="already" role="alert"><div class="big">✓ Vous l\'avez déjà lu</div>' +
+      "<p>« " + esc(existing.title) + " »" + (existing.author ? " de " + esc(existing.author) : "") +
+      " est déjà dans vos livres lus" + (existing.readAt ? " (noté le " + fmtDate(existing.readAt) + ")" : "") +
+      ". Pas besoin de le racheter !</p>" +
+      (existing.rating ? '<div class="stars" aria-label="Votre note : ' + existing.rating + ' sur 5">' +
+        "★".repeat(existing.rating) + "☆".repeat(5-existing.rating) +
+        (existing.rating === 5 ? " ♥ Coup de cœur" : "") + "</div>" : "") +
+      (existing.comment ? "<p><em>« " + esc(existing.comment) + " »</em></p>" : "") +
+      "</div>";
+  }
+  return '<div class="already wishlist" role="alert"><div class="big">Déjà dans votre liste « À lire »</div>' +
+    "<p>« " + esc(existing.title) + " » vous attend déjà dans vos prochaines lectures.</p></div>";
+}
+
+function localMatches(query){
+  var q = norm(query), isbn = cleanIsbn(query);
+  if(!q) return [];
+  return books.filter(function(b){
+    if(isbn && cleanIsbn(b.isbn) === isbn) return true;
+    return norm(b.title).indexOf(q) !== -1 || norm(b.author).indexOf(q) !== -1 ||
+           (q.length > 3 && norm(b.title + " " + b.author).indexOf(q.split(" ")[0]) !== -1 &&
+            q.split(" ").every(function(w){ return norm(b.title + " " + b.author).indexOf(w) !== -1; }));
+  });
+}
+
+function renderSearchResults(query){
+  var area = document.getElementById("searchArea");
+  var banners = localMatches(query).map(function(b){ return alreadyBanner(b, b); }).join("");
+  if(!searchResults.length){
+    area.innerHTML = banners +
+      '<div class="empty"><div class="big">Aucun livre trouvé</div>' +
+      "Vérifiez l'orthographe du titre, essayez le numéro ISBN sous le code-barres, ou ajoutez le livre à la main ci-dessous.</div>";
+    return;
+  }
+  area.innerHTML = banners + searchResults.map(function(b, i){
+    var existing = findExisting(b);
+    var banner = existing && banners.indexOf(esc(existing.title)) === -1 ? alreadyBanner(existing, b) : "";
+    var actions;
+    if(existing && existing.status === "lu"){
+      actions = '<div class="bookActions"><button class="btn small" data-act="rerate" data-i="' + i + '">Modifier ma note</button></div>';
+    } else if(existing){
+      actions = '<div class="bookActions"><button class="btn small green" data-act="rate" data-i="' + i + '">Je l\'ai lu maintenant</button></div>';
+    } else {
+      actions = '<div class="bookActions">' +
+        '<button class="btn small green" data-act="rate" data-i="' + i + '">Je l\'ai lu</button>' +
+        '<button class="btn small" data-act="alire" data-i="' + i + '">À lire plus tard</button></div>';
+    }
+    var rateBox = "";
+    if(pendingRate === i){
+      rateBox = '<div class="ratePrompt"><p>Quelle note donnez-vous à ce livre ?</p>' +
+        '<div class="starsRow">' + starButtons(existing ? existing.rating : 0, 'data-act="star" data-i="' + i + '"') + "</div>" +
+        '<button class="btn small" data-act="rate-none" data-i="' + i + '" style="margin-top:6px">Enregistrer sans note</button></div>';
+    }
+    return banner + '<article class="book">' + coverHtml(b) + '<div class="bookBody">' +
+      '<div class="bookTitle">' + esc(b.title) + "</div>" +
+      (b.author ? '<div class="bookAuthor">' + esc(b.author) + "</div>" : "") +
+      metaLine(b) + chipsHtml(b) + actions + rateBox + "</div></article>";
+  }).join("");
+}
+
+document.getElementById("searchArea").addEventListener("click", function(ev){
+  var btn = ev.target.closest("[data-act]");
+  if(!btn) return;
+  var i = Number(btn.dataset.i), b = searchResults[i];
+  if(!b) return;
+  var act = btn.dataset.act;
+  if(act === "rate" || act === "rerate"){
+    pendingRate = (pendingRate === i) ? null : i;
+    renderSearchResults(document.getElementById("searchInput").value);
+  } else if(act === "star"){
+    addBook(b, "lu", Number(btn.dataset.star));
+    pendingRate = null;
+    renderSearchResults(document.getElementById("searchInput").value);
+  } else if(act === "rate-none"){
+    addBook(b, "lu", (findExisting(b) || {}).rating || 0);
+    pendingRate = null;
+    renderSearchResults(document.getElementById("searchInput").value);
+  } else if(act === "alire"){
+    addBook(b, "a-lire", 0);
+    renderSearchResults(document.getElementById("searchInput").value);
+  }
+});
+
+function addBook(b, status, rating){
+  var existing = findExisting(b);
+  if(existing){
+    existing.status = status;
+    if(rating) existing.rating = rating;
+    if(status === "lu" && !existing.readAt) existing.readAt = Date.now();
+    if(!existing.cover && b.cover) existing.cover = b.cover;
+    if(!existing.isbn && b.isbn) existing.isbn = b.isbn;
+    if(!existing.comment && b.comment) existing.comment = b.comment;
+    if((!existing.categories || !existing.categories.length) && b.categories) existing.categories = b.categories;
+    toast(status === "lu" ? "« " + existing.title + " » est noté comme lu" + (rating ? " (" + rating + " ★)" : "") : "« " + existing.title + " » est dans votre liste À lire");
+  } else {
+    books.unshift({
+      id: uid(), title: b.title, author: b.author || "", year: b.year || "",
+      cover: b.cover || "", categories: b.categories || [], isbn: b.isbn || "",
+      comment: b.comment || "",
+      rating: rating || 0, status: status, addedAt: Date.now(),
+      readAt: status === "lu" ? Date.now() : null
+    });
+    toast(status === "lu" ? "« " + b.title + " » ajouté à vos livres lus" + (rating ? " (" + rating + " ★)" : "") : "« " + b.title + " » ajouté à votre liste À lire");
+  }
+  saveBooks(); renderAll();
+  if(status === "lu" && rating === 5) celebrate(b.title);
+}
+
+var searching = false;
+function runSearch(query){
+  query = (query || "").trim();
+  if(!query || searching) return;
+  searching = true;
+  pendingRate = null;
+  var area = document.getElementById("searchArea");
+  var local = localMatches(query);
+  area.innerHTML = local.map(function(b){ return alreadyBanner(b, b); }).join("") +
+    '<div class="loading"><div class="spinner"></div>Recherche sur internet…</div>';
+  searchBooks(query).then(function(results){
+    searchResults = results;
+    searching = false;
+    renderSearchResults(query);
+  }).catch(function(){
+    searching = false;
+    searchResults = [];
+    area.innerHTML = local.map(function(b){ return alreadyBanner(b, b); }).join("") +
+      '<div class="empty"><div class="big">Pas de connexion internet</div>' +
+      "La recherche en ligne n'a pas abouti. Vérifiez la connexion, puis réessayez, ou ajoutez le livre à la main ci-dessous.</div>";
+  });
+}
+document.getElementById("searchForm").addEventListener("submit", function(ev){
+  ev.preventDefault();
+  runSearch(document.getElementById("searchInput").value);
+});
+
+/* Dictée vocale du titre, si le téléphone la propose */
+(function(){
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!SR) return;
+  var btn = document.getElementById("btnVoice");
+  btn.hidden = false;
+  btn.addEventListener("click", function(){
+    var rec = new SR();
+    rec.lang = "fr-FR";
+    btn.disabled = true;
+    btn.lastChild.textContent = " Écoute…";
+    rec.onresult = function(ev){
+      var txt = ev.results[0][0].transcript;
+      document.getElementById("searchInput").value = txt;
+      runSearch(txt);
+    };
+    rec.onend = rec.onerror = function(){
+      btn.disabled = false;
+      btn.lastChild.textContent = " Dicter le titre";
+    };
+    try{ rec.start(); }catch(e){ rec.onend(); }
+  });
+})();
+
+/* ================= Scanner code-barres ================= */
+var scanStream = null, scanTimer = null, detector = null;
+
+function scanFallbackMsg(msg){
+  var el = document.getElementById("scanFallback");
+  el.hidden = false;
+  el.className = "scanMsg error";
+  el.textContent = msg;
+  document.getElementById("searchInput").focus();
+}
+function stopScan(){
+  if(scanTimer){ clearInterval(scanTimer); scanTimer = null; }
+  if(scanStream){ scanStream.getTracks().forEach(function(t){ t.stop(); }); scanStream = null; }
+  document.getElementById("scannerBox").classList.remove("open");
+}
+document.getElementById("btnStopScan").addEventListener("click", stopScan);
+
+document.getElementById("btnScan").addEventListener("click", function(){
+  document.getElementById("scanFallback").hidden = true;
+  if(!("BarcodeDetector" in window)){
+    scanFallbackMsg("Le scan par caméra n'est pas proposé par ce navigateur. Pas de souci : tapez le numéro ISBN imprimé sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
+    return;
+  }
+  if(!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){
+    scanFallbackMsg("L'appareil photo n'est pas accessible ici. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
+    return;
+  }
+  try{
+    detector = new BarcodeDetector({formats:["ean_13","ean_8","upc_a","upc_e","code_128"]});
+  }catch(e){
+    try{ detector = new BarcodeDetector(); }
+    catch(e2){
+      scanFallbackMsg("Le scan n'est pas disponible sur cet appareil. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
+      return;
+    }
+  }
+  var box = document.getElementById("scannerBox");
+  var msg = document.getElementById("scanMsg");
+  box.classList.add("open");
+  msg.className = "scanMsg";
+  msg.textContent = "Ouverture de l'appareil photo…";
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"}}, audio:false})
+    .then(function(stream){
+      scanStream = stream;
+      var video = document.getElementById("scanVideo");
+      video.srcObject = stream;
+      return video.play();
+    })
+    .then(function(){
+      msg.textContent = "Cadrez le code-barres dans le rectangle, bien à plat et sans reflet…";
+      var video = document.getElementById("scanVideo");
+      scanTimer = setInterval(function(){
+        detector.detect(video).then(function(codes){
+          if(!codes.length) return;
+          var raw = cleanIsbn(codes[0].rawValue);
+          if(raw.length < 8) return;
+          stopScan();
+          if(navigator.vibrate) navigator.vibrate(120);
+          document.getElementById("searchInput").value = raw;
+          toast("Code-barres lu : " + raw);
+          runSearch(raw);
+        }).catch(function(){ /* image pas encore prête, on réessaie */ });
+      }, 350);
+    })
+    .catch(function(err){
+      stopScan();
+      if(err && err.name === "NotAllowedError"){
+        scanFallbackMsg("L'accès à l'appareil photo a été refusé. Autorisez la caméra pour ce site dans les réglages du navigateur, ou tapez le numéro ISBN / le titre dans la recherche ci-dessous.");
+      } else {
+        scanFallbackMsg("L'appareil photo n'a pas pu démarrer. Tapez le numéro ISBN sous le code-barres, ou le titre du livre, dans la recherche ci-dessous.");
+      }
+    });
+});
+
+/* ================= Ajout manuel ================= */
+var manualRating = 0;
+function renderManualStars(){
+  document.getElementById("manualStars").innerHTML = starButtons(manualRating, 'data-manual-star="1"');
+}
+document.getElementById("manualStars").addEventListener("click", function(ev){
+  var btn = ev.target.closest("[data-star]");
+  if(!btn) return;
+  manualRating = Number(btn.dataset.star);
+  renderManualStars();
+});
+var manualStatus = "lu";
+document.querySelectorAll("#manualForm button[type=submit]").forEach(function(btn){
+  btn.addEventListener("click", function(){ manualStatus = btn.dataset.status; });
+});
+document.getElementById("manualForm").addEventListener("submit", function(ev){
+  ev.preventDefault();
+  var title = document.getElementById("mTitle").value.trim();
+  if(!title) return;
+  var b = {
+    title: title,
+    author: document.getElementById("mAuthor").value.trim(),
+    year: document.getElementById("mYear").value.trim(),
+    comment: document.getElementById("mComment").value.trim(),
+    cover: "", categories: [], isbn: ""
+  };
+  var existing = findExisting(b);
+  if(existing && existing.status === "lu" && manualStatus === "lu"){
+    toast("Vous l'avez déjà lu : « " + existing.title + " »" + (existing.rating ? " (" + existing.rating + " ★)" : ""));
+  }
+  addBook(b, manualStatus, manualStatus === "lu" ? manualRating : 0);
+  ev.target.reset();
+  manualRating = 0; renderManualStars();
+});
+
+/* ================= Listes ================= */
+var confirmDeleteId = null;
+var rateAlireId = null;
+
+function bookCard(b, mode){
+  var tag = b.status === "lu"
+    ? '<span class="statusTag lu">Lu' + (b.readAt ? " · " + fmtDate(b.readAt) : "") + "</span>"
+    : '<span class="statusTag alire">À lire</span>';
+  if(b.status === "lu" && b.rating === 5) tag += '<span class="badgeHeart">♥ Coup de cœur</span>';
+  var extras = "";
+  if(mode === "lus"){
+    extras += '<label class="dateRow">Date de lecture ' +
+      '<input type="date" data-lib-date="' + b.id + '" value="' + dateInputValue(b.readAt) + '" aria-label="Date de lecture de ' + esc(b.title) + '"></label>';
+  }
+  extras += '<textarea class="commentBox" data-lib-comment="' + b.id + '" rows="2" ' +
+    'placeholder="Ce que j\'en ai pensé…" aria-label="Commentaire sur ' + esc(b.title) + '">' +
+    esc(b.comment || "") + "</textarea>";
+  var stars = "";
+  if(mode === "lus"){
+    stars = '<div class="starsRow" aria-label="Changer la note">' +
+      starButtons(b.rating || 0, 'data-lib="star" data-id="' + b.id + '"') + "</div>";
+  } else if(b.rating){
+    stars = starsStatic(b.rating);
+  }
+  var actions = "";
+  if(mode === "lus"){
+    actions = '<button class="btn small" data-lib="toalire" data-id="' + b.id + '">Remettre à lire</button>';
+  } else {
+    actions = '<button class="btn small green" data-lib="tolu" data-id="' + b.id + '">Je l\'ai lu</button>';
+  }
+  actions += confirmDeleteId === b.id
+    ? '<button class="btn small danger" data-lib="delete-yes" data-id="' + b.id + '">Confirmer la suppression</button>' +
+      '<button class="btn small" data-lib="delete-no" data-id="' + b.id + '">Garder</button>'
+    : '<button class="btn small danger" data-lib="delete" data-id="' + b.id + '">Supprimer</button>';
+  var rateBox = "";
+  if(mode === "alire" && rateAlireId === b.id){
+    rateBox = '<div class="ratePrompt"><p>Bravo ! Quelle note donnez-vous à ce livre ?</p>' +
+      '<div class="starsRow">' + starButtons(0, 'data-lib="star-lu" data-id="' + b.id + '"') + "</div>" +
+      '<button class="btn small" data-lib="star-lu-none" data-id="' + b.id + '" style="margin-top:6px">Enregistrer sans note</button></div>';
+  }
+  return '<article class="book">' + coverHtml(b) + '<div class="bookBody">' +
+    '<div class="bookTitle">' + esc(b.title) + "</div>" +
+    (b.author ? '<div class="bookAuthor">' + esc(b.author) + "</div>" : "") +
+    metaLine(b) + chipsHtml(b) + tag + stars + extras +
+    '<div class="bookActions">' + actions + "</div>" + rateBox + "</div></article>";
+}
+
+var ratingFilter = "all";
+document.getElementById("ratingFilter").addEventListener("click", function(ev){
+  var btn = ev.target.closest("[data-rf]");
+  if(!btn) return;
+  ratingFilter = btn.dataset.rf;
+  document.querySelectorAll("#ratingFilter .filterChip").forEach(function(c){
+    c.setAttribute("aria-pressed", c === btn ? "true" : "false");
+  });
+  renderLists();
+});
+function renderLists(){
+  var filter = norm(document.getElementById("filterLus").value);
+  var sort = document.getElementById("sortLus").value;
+  var lus = books.filter(function(b){ return b.status === "lu"; });
+  if(ratingFilter === "45") lus = lus.filter(function(b){ return b.rating >= 4; });
+  if(ratingFilter === "5") lus = lus.filter(function(b){ return b.rating === 5; });
+  if(filter){
+    lus = lus.filter(function(b){
+      return norm(b.title + " " + b.author).indexOf(filter) !== -1;
+    });
+  }
+  lus.sort(function(a,b){
+    if(sort === "note") return (b.rating||0) - (a.rating||0) || (b.readAt||0) - (a.readAt||0);
+    if(sort === "titre") return a.title.localeCompare(b.title, "fr");
+    if(sort === "auteur") return (a.author||"").localeCompare(b.author||"", "fr");
+    return (b.readAt||b.addedAt||0) - (a.readAt||a.addedAt||0);
+  });
+  document.getElementById("listLus").innerHTML = lus.length
+    ? lus.map(function(b){ return bookCard(b, "lus"); }).join("")
+    : '<div class="empty">' + booksIllustration() + '<div class="big">' +
+      (filter || ratingFilter !== "all" ? "Rien ne correspond à ce filtre" : "Aucun livre lu pour le moment") + "</div>" +
+      (filter || ratingFilter !== "all" ? "Essayez un autre titre, un autre auteur, ou le filtre « Tous »." :
+        "Scannez le code-barres d'un livre que vous avez terminé, donnez-lui une note, et il apparaîtra ici, comme sur une étagère.") + "</div>";
+
+  var alire = books.filter(function(b){ return b.status !== "lu"; });
+  document.getElementById("listAlire").innerHTML = alire.length
+    ? alire.map(function(b){ return bookCard(b, "alire"); }).join("")
+    : '<div class="empty">' + booksIllustration() + '<div class="big">Votre liste « À lire » est vide</div>' +
+      "Quand un livre vous fait envie, ajoutez-le ici depuis la recherche ou les idées « Dans le même goût », pour le retrouver le moment venu.</div>";
+}
+document.getElementById("filterLus").addEventListener("input", renderLists);
+document.getElementById("sortLus").addEventListener("change", renderLists);
+
+function libraryClick(ev){
+  var btn = ev.target.closest("[data-lib]");
+  if(!btn) return;
+  var b = books.filter(function(x){ return x.id === btn.dataset.id; })[0];
+  if(!b) return;
+  var act = btn.dataset.lib;
+  if(act === "star"){
+    b.rating = Number(btn.dataset.star);
+    saveBooks(); renderAll();
+    toast("« " + b.title + " » : " + b.rating + " ★");
+    if(b.rating === 5) celebrate(b.title);
+  } else if(act === "toalire"){
+    b.status = "a-lire"; saveBooks(); renderAll();
+    toast("« " + b.title + " » est remis dans À lire");
+  } else if(act === "tolu"){
+    rateAlireId = (rateAlireId === b.id) ? null : b.id;
+    renderLists();
+  } else if(act === "star-lu" || act === "star-lu-none"){
+    b.status = "lu";
+    b.readAt = Date.now();
+    if(act === "star-lu") b.rating = Number(btn.dataset.star);
+    rateAlireId = null;
+    saveBooks(); renderAll();
+    toast("« " + b.title + " » est noté comme lu" + (b.rating ? " (" + b.rating + " ★)" : ""));
+    if(b.rating === 5) celebrate(b.title);
+  } else if(act === "delete"){
+    confirmDeleteId = b.id; renderLists();
+  } else if(act === "delete-no"){
+    confirmDeleteId = null; renderLists();
+  } else if(act === "delete-yes"){
+    books = books.filter(function(x){ return x.id !== b.id; });
+    confirmDeleteId = null;
+    saveBooks(); renderAll();
+    toast("« " + b.title + " » a été retiré");
+  }
+}
+document.getElementById("listLus").addEventListener("click", libraryClick);
+document.getElementById("listAlire").addEventListener("click", libraryClick);
+function libraryChange(ev){
+  var dateEl = ev.target.closest("[data-lib-date]");
+  var commentEl = ev.target.closest("[data-lib-comment]");
+  if(dateEl){
+    var b1 = books.filter(function(x){ return x.id === dateEl.dataset.libDate; })[0];
+    if(b1 && dateEl.value){
+      var parts = dateEl.value.split("-");
+      b1.readAt = new Date(Number(parts[0]), Number(parts[1])-1, Number(parts[2]), 12).getTime();
+      saveBooks(); renderStats(); renderLists();
+      toast("Date de lecture mise à jour : " + fmtDate(b1.readAt));
+    }
+  }
+  if(commentEl){
+    var b2 = books.filter(function(x){ return x.id === commentEl.dataset.libComment; })[0];
+    if(b2){
+      b2.comment = commentEl.value.trim();
+      saveBooks();
+      toast(b2.comment ? "Votre commentaire est enregistré" : "Commentaire effacé");
+    }
+  }
+}
+document.getElementById("listLus").addEventListener("change", libraryChange);
+document.getElementById("listAlire").addEventListener("change", libraryChange);
+
+/* ================= Dans le même goût ================= */
+var suggestions = null;       /* null = pas encore cherché */
+var suggestionsFor = "";      /* signature des favoris utilisés */
+var suggestLoading = false;
+
+function favorites(){
+  return books.filter(function(b){ return b.status === "lu" && b.rating >= 4; });
+}
+function favSignature(){
+  return favorites().map(function(b){ return b.id + ":" + b.rating; }).join(",");
+}
+function maybeAutoSuggest(){
+  if(suggestions === null || suggestionsFor !== favSignature()){
+    loadSuggestions();
+  } else {
+    renderSuggestions();
+  }
+}
+document.getElementById("btnSuggest").addEventListener("click", function(){
+  suggestions = null;
+  loadSuggestions();
+});
+
+function loadSuggestions(){
+  var favs = favorites();
+  var area = document.getElementById("suggestArea");
+  if(!favs.length){
+    suggestions = [];
+    suggestionsFor = favSignature();
+    renderSuggestions();
+    return;
+  }
+  if(suggestLoading) return;
+  suggestLoading = true;
+  area.innerHTML = '<div class="loading"><div class="spinner"></div>Je cherche des livres dans le même goût que vos préférés…</div>';
+
+  var queries = [], seenAuthor = {}, seenCat = {};
+  favs.forEach(function(b){
+    var author = (b.author || "").split(",")[0].trim();
+    if(author && !seenAuthor[norm(author)] && queries.length < 6){
+      seenAuthor[norm(author)] = true;
+      queries.push({q:'inauthor:"' + author + '"', reason:"Du même auteur que « " + b.title + " », que vous avez aimé"});
+    }
+  });
+  favs.forEach(function(b){
+    (b.categories || []).forEach(function(c){
+      if(c && !seenCat[norm(c)] && queries.length < 9){
+        seenCat[norm(c)] = true;
+        queries.push({q:'subject:"' + c + '"', reason:"Même genre (" + c + ") que « " + b.title + " »"});
+      }
+    });
+  });
+
+  var collected = [];
+  var chain = Promise.resolve();
+  queries.forEach(function(item){
+    chain = chain.then(function(){
+      return googleSearch(item.q, 8, true)
+        .catch(function(){ return googleSearch(item.q, 8, false).catch(function(){ return []; }); })
+        .then(function(results){
+          results.forEach(function(r){ r.reason = item.reason; collected.push(r); });
+        });
+    });
+  });
+  chain.then(function(){
+    suggestLoading = false;
+    suggestionsFor = favSignature();
+    suggestions = dedupe(collected).filter(function(r){
+      return !findExisting(r);
+    }).slice(0, 14);
+    renderSuggestions();
+  });
+}
+function renderSuggestions(){
+  var area = document.getElementById("suggestArea");
+  var favs = favorites();
+  if(!favs.length){
+    area.innerHTML = '<div class="empty">' + booksIllustration() + '<div class="big">Notez d\'abord vos coups de cœur</div>' +
+      "Quand vous aurez noté au moins un livre 4 ou 5 étoiles, je vous proposerai ici d'autres livres du même auteur ou dans le même genre.</div>";
+    return;
+  }
+  if(suggestions === null){
+    area.innerHTML = '<div class="empty"><div class="big">Prête quand vous l\'êtes</div>' +
+      "Touchez « Trouver des idées de lecture » ci-dessus.</div>";
+    return;
+  }
+  if(!suggestions.length){
+    area.innerHTML = '<div class="empty"><div class="big">Pas de nouvelle idée pour le moment</div>' +
+      "Soit vous avez déjà lu les livres proches de vos préférés, soit la recherche en ligne n'a rien donné. Réessayez plus tard, après avoir noté d'autres livres 4 ou 5 étoiles.</div>";
+    return;
+  }
+  area.innerHTML = suggestions.map(function(b, i){
+    var existing = findExisting(b);
+    var action = existing
+      ? '<span class="statusTag ' + (existing.status === "lu" ? "lu" : "alire") + '">' +
+        (existing.status === "lu" ? "Déjà lu" : "Déjà dans À lire") + "</span>"
+      : '<div class="bookActions"><button class="btn small primary" data-sug="' + i + '">Ajouter à ma liste À lire</button></div>';
+    return '<article class="book">' + coverHtml(b) + '<div class="bookBody">' +
+      '<div class="bookTitle">' + esc(b.title) + "</div>" +
+      (b.author ? '<div class="bookAuthor">' + esc(b.author) + "</div>" : "") +
+      metaLine(b) + chipsHtml(b) +
+      (b.reason ? '<div class="reason">' + esc(b.reason) + "</div>" : "") +
+      action + "</div></article>";
+  }).join("");
+}
+document.getElementById("suggestArea").addEventListener("click", function(ev){
+  var btn = ev.target.closest("[data-sug]");
+  if(!btn) return;
+  var b = suggestions[Number(btn.dataset.sug)];
+  if(!b) return;
+  addBook(b, "a-lire", 0);
+  renderSuggestions();
+});
+
+/* ================= Sauvegarde JSON ================= */
+function backupObject(){
+  return {
+    application: "Mes livres lus",
+    version: 1,
+    exporteLe: new Date().toISOString(),
+    books: books
+  };
+}
+function backupFilename(){
+  var d = new Date();
+  function p(n){ return (n<10?"0":"") + n; }
+  return "mes-livres-lus-sauvegarde-" + d.getFullYear() + "-" + p(d.getMonth()+1) + "-" + p(d.getDate()) + ".json";
+}
+function backupFile(){
+  return new File([JSON.stringify(backupObject(), null, 2)], backupFilename(), {type:"application/json"});
+}
+document.getElementById("btnExport").addEventListener("click", function(){
+  if(!books.length){ toast("Aucun livre à sauvegarder pour le moment"); return; }
+  var blob = new Blob([JSON.stringify(backupObject(), null, 2)], {type:"application/json"});
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = backupFilename();
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 800);
+  toast("Sauvegarde exportée : " + books.length + " livre" + (books.length>1?"s":""));
+});
+(function(){
+  var btn = document.getElementById("btnShare");
+  if(!navigator.share) return;
+  try{
+    if(navigator.canShare && !navigator.canShare({files:[backupFile()]})) return;
+  }catch(e){ return; }
+  btn.hidden = false;
+  btn.addEventListener("click", function(){
+    if(!books.length){ toast("Aucun livre à sauvegarder pour le moment"); return; }
+    navigator.share({
+      title: "Sauvegarde Mes livres lus",
+      text: "Ma bibliothèque de lectures (" + books.length + " livres)",
+      files: [backupFile()]
+    }).catch(function(){ /* partage annulé, rien à signaler */ });
+  });
+})();
+
+var pendingImport = null;
+document.getElementById("btnImport").addEventListener("click", function(){
+  document.getElementById("importFile").click();
+});
+document.getElementById("importFile").addEventListener("change", function(ev){
+  var file = ev.target.files[0];
+  ev.target.value = "";
+  if(!file) return;
+  var reader = new FileReader();
+  reader.onload = function(){
+    try{
+      var data = JSON.parse(reader.result);
+      var arr = Array.isArray(data) ? data : data.books;
+      if(!Array.isArray(arr)) throw new Error("format");
+      pendingImport = arr.filter(function(b){ return b && b.title; }).map(function(b){
+        return {
+          id: b.id || uid(), title: String(b.title), author: b.author || "",
+          year: b.year || "", cover: b.cover || "", categories: b.categories || [],
+          isbn: b.isbn || "", comment: b.comment || "",
+          rating: Math.min(5, Math.max(0, Number(b.rating) || 0)),
+          status: b.status === "lu" ? "lu" : "a-lire",
+          addedAt: b.addedAt || Date.now(), readAt: b.readAt || null
+        };
+      });
+      var lus = pendingImport.filter(function(b){return b.status==="lu";}).length;
+      var box = document.getElementById("importChoice");
+      box.className = "importChoice open";
+      box.innerHTML = "<p style='margin-top:0'><strong>" + pendingImport.length + " livre" +
+        (pendingImport.length>1?"s":"") + " dans ce fichier</strong> (" + lus + " lu" + (lus>1?"s":"") +
+        ", " + (pendingImport.length-lus) + " à lire). Comment les importer ?</p>" +
+        '<div class="row"><button class="btn primary" id="impMerge">Fusionner avec ma liste</button></div>' +
+        '<div class="row" style="margin-top:10px"><button class="btn" id="impReplace">Tout remplacer</button>' +
+        '<button class="btn" id="impCancel">Annuler</button></div>' +
+        '<p class="hint" style="margin:12px 0 0">« Fusionner » garde vos livres actuels et ajoute ceux du fichier, sans doublons. C\'est le choix recommandé.</p>';
+      document.getElementById("impMerge").addEventListener("click", function(){ doImport(false); });
+      document.getElementById("impReplace").addEventListener("click", function(){ doImport(true); });
+      document.getElementById("impCancel").addEventListener("click", function(){
+        pendingImport = null;
+        box.className = "importChoice";
+        box.innerHTML = "";
+      });
+    }catch(e){
+      toast("Ce fichier n'est pas une sauvegarde valide de Mes livres lus");
+    }
+  };
+  reader.readAsText(file);
+});
+function doImport(replace){
+  if(!pendingImport) return;
+  var added = 0;
+  if(replace){
+    books = pendingImport.slice();
+    added = books.length;
+  } else {
+    pendingImport.forEach(function(b){
+      var existing = findExisting(b);
+      if(!existing){
+        books.push(b); added++;
+      } else {
+        if(b.status === "lu" && existing.status !== "lu"){
+          existing.status = "lu"; existing.readAt = b.readAt || existing.readAt || Date.now();
+        }
+        if((b.rating||0) > (existing.rating||0)) existing.rating = b.rating;
+        if(!existing.cover && b.cover) existing.cover = b.cover;
+        if(!existing.isbn && b.isbn) existing.isbn = b.isbn;
+      }
+    });
+  }
+  pendingImport = null;
+  var box = document.getElementById("importChoice");
+  box.className = "importChoice"; box.innerHTML = "";
+  saveBooks(); renderAll();
+  toast(replace ? "Bibliothèque restaurée : " + added + " livre" + (added>1?"s":"")
+                : "Import terminé : " + added + " nouveau" + (added>1?"x":"") + " livre" + (added>1?"s":"") + " ajouté" + (added>1?"s":""));
+}
+
+/* ================= Installation (PWA) ================= */
+var deferredInstall = null;
+function isInstalled(){
+  return (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) ||
+         window.navigator.standalone === true;
+}
+function refreshInstallCard(){
+  var card = document.getElementById("installCard");
+  if(card && isInstalled()) card.style.display = "none";
+}
+window.addEventListener("beforeinstallprompt", function(ev){
+  ev.preventDefault();
+  deferredInstall = ev;
+  refreshInstallCard();
+});
+window.addEventListener("appinstalled", function(){
+  deferredInstall = null;
+  refreshInstallCard();
+  var card = document.getElementById("installCard");
+  if(card) card.style.display = "none";
+  toast("Application installée : retrouvez l'icône du livre sur l'écran d'accueil");
+});
+document.getElementById("btnInstall").addEventListener("click", function(){
+  if(deferredInstall){
+    var promptEvent = deferredInstall;
+    deferredInstall = null;
+    var showInstallPrompt = promptEvent.prompt.bind(promptEvent);
+    showInstallPrompt();
+    if(promptEvent.userChoice){
+      promptEvent.userChoice.then(function(choice){
+        if(choice && choice.outcome === "accepted"){
+          toast("Installation en cours…");
+        } else {
+          showInstallHelp(true);
+        }
+      }).catch(function(){ showInstallHelp(true); });
+    }
+  } else if(isInstalled()){
+    toast("L'application est déjà installée sur ce téléphone");
+    refreshInstallCard();
+  } else {
+    showInstallHelp(true);
+    toast("Suivez les étapes ci-dessous pour installer l'application");
+  }
+});
+function showInstallHelp(open){
+  var help = document.getElementById("installHelp");
+  var btn = document.getElementById("btnInstallHelp");
+  help.classList.toggle("open", open);
+  btn.setAttribute("aria-expanded", open ? "true" : "false");
+}
+document.getElementById("btnInstallHelp").addEventListener("click", function(){
+  showInstallHelp(!document.getElementById("installHelp").classList.contains("open"));
+});
+document.getElementById("btnInstallHide").addEventListener("click", function(){
+  document.getElementById("installCard").style.display = "none";
+  toast("Très bien, bonne lecture !");
+});
+refreshInstallCard();
+
+/* Service worker : cache de la page et des icônes (lien https uniquement).
+   En fichier local, il ne s'enregistre pas et tout le reste fonctionne. */
+if("serviceWorker" in navigator && /^https?:$/.test(window.location.protocol)){
+  window.addEventListener("load", function(){
+    navigator.serviceWorker.register("sw.js").catch(function(){ /* sans cache, l'application reste installable */ });
+  });
+}
+
+/* Raccourcis de l'icône installée : #ajouter, #lus, #alire, #gout, #sauvegarde */
+(function(){
+  var h = (window.location.hash || "").replace("#", "");
+  if(["ajouter","lus","alire","gout","sauvegarde"].indexOf(h) !== -1) showTab(h);
+})();
+
+/* ================= Démarrage ================= */
+function renderAll(){
+  renderStats();
+  renderLists();
+  if(document.getElementById("view-gout").classList.contains("active") &&
+     suggestionsFor !== favSignature() && !suggestLoading){
+    suggestions = null;
+    loadSuggestions();
+  }
+}
+renderManualStars();
+renderAll();
+</script>
+</body>
+</html>
