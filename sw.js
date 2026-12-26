@@ -5,7 +5,7 @@
    passent toujours par le réseau : jamais de résultat périmé. */
 "use strict";
 
-var CACHE = "mes-livres-lus-github-v2";
+var CACHE = "mes-livres-lus-github-v3";
 var PRECACHE = ["./","./index.html","./manifest.json","./icon.svg"];
 
 self.addEventListener("install", function (event) {

@@ -301,7 +301,7 @@
 
     <div class="card">
       <h2>Scanner le code-barres</h2>
-      <p class="hint">Pointez l'appareil photo, ou la webcam de l'ordinateur, vers le code-barres au dos du livre : le titre, l'auteur et la couverture seront retrouvés sur internet. Chaque format a son propre code-barres, mais si vous avez lu ce roman en grand format et que vous scannez l'édition poche, l'application le reconnaîtra quand même.</p>
+      <p class="hint">Pointez l'appareil photo, ou la webcam de l'ordinateur, vers le code-barres au dos du livre : le titre, l'auteur et la couverture seront retrouvés sur internet. Chaque format a son propre code-barres, mais si vous avez lu ce roman en grand format et que vous scannez l'édition poche, l'application le reconnaîtra quand même. Même un code-barres qui n'est pas un ISBN sera cherché au Sudoc et à la BnF.</p>
       <button class="btn primary big" id="btnScan">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8v8M11 8v8M14.5 8v8M18 8v8"/></svg>
         Scanner avec l'appareil photo
@@ -321,7 +321,7 @@
 
     <div class="card">
       <h2>Chercher un livre</h2>
-      <p class="hint">Tapez le titre, le nom de l'auteur, ou le numéro ISBN imprimé sous le code-barres. Les différentes éditions d'un même roman sont regroupées en une seule fiche.</p>
+      <p class="hint">Tapez le titre, le nom de l'auteur, ou le numéro ISBN imprimé sous le code-barres. Les différentes éditions d'un même roman sont regroupées en une seule fiche. Catalogues consultés : Inventaire, Sudoc, BnF, Google Books, Open Library, Internet Archive et Wikidata.</p>
       <form id="searchForm">
         <input class="field" id="searchInput" type="search" autocomplete="off"
                placeholder="Ex. : L'Étranger, Camus, ou 9782070360024" aria-label="Titre, auteur ou numéro ISBN" />
@@ -470,7 +470,43 @@ function norm(s){
 function cleanIsbn(s){ return (s||"").toString().replace(/[^0-9Xx]/g,"").toUpperCase(); }
 function isIsbn(s){
   var c = cleanIsbn(s);
-  return /^97[89]\d{10}$/.test(c) || /^\d{9}[\dX]$/.test(c) || /^\d{13}$/.test(c);
+  return /^97[89]\d{10}$/.test(c) || /^\d{9}[\dX]$/.test(c);
+}
+/* Code-barres EAN-13 qui n'est pas un ISBN (ancien livre, édition
+   spéciale…) : il peut quand même être cherché au Sudoc et à la BnF. */
+function isEanCode(s){
+  var c = cleanIsbn(s);
+  return /^\d{13}$/.test(c) && !isIsbn(c);
+}
+function isbnChecksumOk(s){
+  var c = cleanIsbn(s), i, sum = 0;
+  if(/^\d{13}$/.test(c)){
+    for(i=0;i<13;i++) sum += Number(c.charAt(i)) * (i % 2 ? 3 : 1);
+    return sum % 10 === 0;
+  }
+  if(/^\d{9}[\dX]$/.test(c)){
+    for(i=0;i<10;i++) sum += (c.charAt(i) === "X" ? 10 : Number(c.charAt(i))) * (10 - i);
+    return sum % 11 === 0;
+  }
+  return true;
+}
+/* Zone linguistique d'après le préfixe ISBN (registre ISBN international) */
+function isbnZone(s){
+  var c = cleanIsbn(s);
+  if(c.length === 10) c = isbn10to13(c);
+  var zones = [
+    ["97910","francophone"],["9782","francophone"],
+    ["9780","anglophone"],["9781","anglophone"],
+    ["9783","germanophone"],["97884","hispanophone"],["97913","hispanophone"],
+    ["97888","italienne"],["97912","italienne"],
+    ["97890","néerlandophone"],["97894","néerlandophone"],
+    ["97865","lusophone"],["97885","lusophone"],
+    ["9784","japonaise"],["9787","chinoise"],["9785","russophone"]
+  ];
+  for(var i=0;i<zones.length;i++){
+    if(c.indexOf(zones[i][0]) === 0) return zones[i][1];
+  }
+  return "";
 }
 /* --- Le même roman, quel que soit le format ---
    Grand format, poche, Kindle, EPUB, audio : chaque édition a son
@@ -648,13 +684,25 @@ function starButtons(current, dataAttr){
 }
 function coverHtml(b){
   var initial = esc((b.title||"?").trim().charAt(0).toUpperCase());
-  var img = b.cover ? '<img src="' + esc(b.cover) + '" alt="Couverture de ' + esc(b.title) + '" loading="lazy" onerror="this.remove()">' : "";
+  var cover = b.cover || "";
+  if(!cover){
+    /* Repli : la couverture Open Library de cette édition, si elle existe */
+    var isbns = bookIsbns(b);
+    for(var i=0;i<isbns.length;i++){
+      if(/^97[89]/.test(isbns[i])){
+        cover = "https://covers.openlibrary.org/b/isbn/" + isbns[i] + "-M.jpg?default=false";
+        break;
+      }
+    }
+  }
+  var img = cover ? '<img src="' + esc(cover) + '" alt="Couverture de ' + esc(b.title) + '" loading="lazy" onerror="this.remove()">' : "";
   return '<div class="cover"><span class="initial">' + initial + "</span>" + img + "</div>";
 }
 function metaLine(b){
   var parts = [];
   var formats = bookFormats(b);
   if(formats.length) parts.push(esc(formats.join(", ")));
+  if(b.series) parts.push(esc(b.series));
   if(b.publisher) parts.push(esc(b.publisher));
   if(b.year) parts.push(esc(b.year));
   var isbns = bookIsbns(b);
@@ -855,10 +903,32 @@ function openLibrarySearch(query, isbn){
 /* Regroupe les éditions d'un même roman (grand format, poche, e-book…)
    en une seule fiche, en gardant le meilleur de chaque catalogue :
    couverture de l'un, éditeur de l'autre, tous les ISBN rencontrés. */
+/* Certaines fiches rangent le livre sous « Guillaume Musso
+   Quelqu'un d'autre » : on retire le nom de l'auteur en tête du titre. */
+function stripAuthorPrefix(b){
+  if(!b || !b.title || !b.author) return b;
+  var titleNorm = norm(b.title);
+  var candidates = [norm(b.author)];
+  var tokens = norm(b.author).split(" ").filter(Boolean);
+  if(tokens.length > 1) candidates.push(tokens.slice().reverse().join(" "));
+  for(var i=0;i<candidates.length;i++){
+    var prefix = candidates[i];
+    if(prefix && titleNorm.indexOf(prefix + " ") === 0){
+      var words = b.title.trim().split(/\s+/);
+      var stripped = words.slice(prefix.split(" ").length).join(" ").trim();
+      if(stripped) b.title = stripped;
+      break;
+    }
+  }
+  return b;
+}
 function dedupe(list){
   var out = [];
   (list || []).forEach(function(b){
     if(!b || !b.title) return;
+    stripAuthorPrefix(b);
+    if(b.isbn) b.isbn = cleanIsbn(b.isbn);
+    b.isbns = bookIsbns(b);
     inferFormat(b);
     var found = null;
     for(var i=0;i<out.length;i++){
@@ -954,7 +1024,7 @@ function enrichInventaireBook(book){
   }).catch(function(){ return book; });
 }
 function inventaireIsbnOnce(isbn){
-  return inventaireByUris(["isbn:" + isbn], "wdt:P629|wdt:P50|wdt:P123")
+  return inventaireByUris(["isbn:" + isbn], "wdt:P629|wdt:P50|wdt:P123|wdt:P179")
     .then(function(entities){
       var edition = null;
       for(var uri in entities){
@@ -966,7 +1036,8 @@ function inventaireIsbnOnce(isbn){
       var authorUris = invClaims(work, "wdt:P50").concat(invClaims(edition, "wdt:P50"));
       var publisherUri = invClaim(edition, "wdt:P123");
       var genreUris = invClaims(work, "wdt:P136");
-      var needed = authorUris.concat(genreUris);
+      var seriesUris = invClaims(work, "wdt:P179");
+      var needed = authorUris.concat(genreUris).concat(seriesUris);
       if(publisherUri) needed.push(publisherUri);
       return invLabelsFor(needed, entities).then(function(all){
         var book = {
@@ -979,6 +1050,8 @@ function inventaireIsbnOnce(isbn){
           cover: invImage(edition) || invImage(work),
           categories: genreUris.map(function(u){ return invLabel(all[u]); })
             .filter(function(c){ return !!c; }),
+          series: seriesUris.map(function(u){ return invLabel(all[u]); })
+            .filter(function(c){ return !!c; }).join(", "),
           isbn: cleanIsbn(invClaim(edition, "wdt:P212")) || isbn
         };
         if(book.author) return [book];
@@ -1007,14 +1080,15 @@ function inventaireTitleSearch(query){
   return fetchJson(url).then(function(data){
     var results = (data.results || []).filter(function(r){ return r.uri && r.label; });
     if(!results.length) return [];
-    return inventaireByUris(results.map(function(r){ return r.uri; }), "wdt:P50")
+    return inventaireByUris(results.map(function(r){ return r.uri; }), "wdt:P50|wdt:P179")
       .then(function(entities){
-        var authorUris = [], genreUris = [];
+        var authorUris = [], genreUris = [], seriesUris = [];
         results.forEach(function(r){
           authorUris = authorUris.concat(invClaims(entities[r.uri], "wdt:P50"));
           genreUris = genreUris.concat(invClaims(entities[r.uri], "wdt:P136"));
+          seriesUris = seriesUris.concat(invClaims(entities[r.uri], "wdt:P179"));
         });
-        return invLabelsFor(authorUris.concat(genreUris), entities).then(function(all){
+        return invLabelsFor(authorUris.concat(genreUris).concat(seriesUris), entities).then(function(all){
           return results.map(function(r){
             var work = entities[r.uri];
             return {
@@ -1025,6 +1099,8 @@ function inventaireTitleSearch(query){
               cover: invImage(work) || (r.image ? "https://inventaire.io" + r.image : ""),
               categories: invClaims(work, "wdt:P136").map(function(u){ return invLabel(all[u]); })
                 .filter(function(c){ return !!c; }),
+              series: invClaims(work, "wdt:P179").map(function(u){ return invLabel(all[u]); })
+                .filter(function(c){ return !!c; }).join(", "),
               isbn: ""
             };
           });
@@ -1064,7 +1140,7 @@ function bnfValues(record, localName){
 function bnfSearch(cql, max){
   var url = "https://catalogue.bnf.fr/api/SRU?version=1.2&operation=searchRetrieve" +
     "&maximumRecords=" + (max || 8) + "&recordSchema=dc&query=" + encodeURIComponent(cql);
-  return fetchText(url, 25000).then(function(xml){
+  return fetchText(url, 14000).then(function(xml){
     var doc = new DOMParser().parseFromString(xml, "text/xml");
     var records = [], nodes = doc.getElementsByTagName("*");
     for(var i=0;i<nodes.length;i++){
@@ -1114,10 +1190,353 @@ function bnfIsbn(isbn){
   }).join(" or ");
   return bnfSearch(cql, 5);
 }
+function bnfEan(ean){
+  return bnfSearch('bib.ean adj "' + cleanIsbn(ean) + '"', 5);
+}
 function bnfTitleSearch(query){
   var phrase = query.replace(/["\\]/g, " ").replace(/\s+/g, " ").trim();
   if(!phrase) return Promise.resolve([]);
   return bnfSearch('bib.title adj "' + phrase + '"', 12);
+}
+/* Sudoc (ABES) : catalogue des bibliothèques universitaires françaises.
+   Ses services isbn2ppn / ean2ppn répondent au navigateur (CORS) et
+   connaissent très bien les éditions françaises, poche compris ; la
+   notice UNIMARC donne titre, auteur, éditeur, format, genre et série.
+   En revanche sa recherche par titre (SRU) ne répond pas au navigateur :
+   le Sudoc n'est donc interrogé que par code-barres. */
+function sudocSub(field, code){
+  var subs = field.getElementsByTagName("subfield"), out = [];
+  for(var i=0;i<subs.length;i++){
+    if(subs[i].getAttribute("code") === code && subs[i].textContent.trim()){
+      out.push(subs[i].textContent.trim());
+    }
+  }
+  return out;
+}
+function sudocFields(doc, tag){
+  var fields = doc.getElementsByTagName("datafield"), out = [];
+  for(var i=0;i<fields.length;i++){
+    if(fields[i].getAttribute("tag") === tag) out.push(fields[i]);
+  }
+  return out;
+}
+function parseSudocNotice(xml, fallbackCode){
+  var doc = new DOMParser().parseFromString(xml, "text/xml");
+  var titleField = sudocFields(doc, "200")[0];
+  if(!titleField) return null;
+  var title = (sudocSub(titleField, "a")[0] || "").replace(/<<|>>/g, "").trim();
+  var subtitle = sudocSub(titleField, "e")[0] || "";
+  if(subtitle && !/^(roman|nouvelle|nouvelles|récit|recit)$/i.test(subtitle)){
+    title += " : " + subtitle;
+  }
+  if(!title) return null;
+  var authors = [];
+  ["700", "701"].forEach(function(tag){
+    sudocFields(doc, tag).forEach(function(field){
+      var roles = sudocSub(field, "4");
+      if(roles.length && roles.indexOf("070") === -1) return;
+      var surname = sudocSub(field, "a")[0] || "";
+      var forename = sudocSub(field, "b")[0] || "";
+      var name = (forename + " " + surname).replace(/\s+/g, " ").trim();
+      if(name && authors.indexOf(name) === -1) authors.push(name);
+    });
+  });
+  if(!authors.length){
+    var mention = (sudocSub(titleField, "f")[0] || "").replace(/^par\s+/i, "").trim();
+    if(mention) authors.push(mention);
+  }
+  var publisher = "", year = "";
+  ["214", "210"].forEach(function(tag){
+    sudocFields(doc, tag).forEach(function(field){
+      var place = sudocSub(field, "a")[0] || "";
+      var name = sudocSub(field, "c")[0] || "";
+      var date = sudocSub(field, "d")[0] || "";
+      if(name && !publisher && place !== "00-"){
+        publisher = name.replace(/\s+/g, " ").replace(/[.,;]+$/, "").trim();
+      }
+      if(!year && date){
+        var m = date.match(/\d{4}/);
+        if(m) year = m[0];
+      }
+    });
+  });
+  var isbns = [];
+  sudocFields(doc, "010").concat(sudocFields(doc, "073")).forEach(function(field){
+    sudocSub(field, "a").forEach(function(value){
+      var code = cleanIsbn(value);
+      if(isIsbn(code) && isbns.indexOf(code) === -1) isbns.push(code);
+    });
+  });
+  var format = "";
+  var electronic = sudocFields(doc, "106").some(function(field){
+    return sudocSub(field, "a")[0] === "s";
+  });
+  var extent = sudocFields(doc, "215").map(function(field){
+    return sudocSub(field, "a").join(" ") + " " + sudocSub(field, "d").join(" ");
+  }).join(" ");
+  if(electronic || /ressource électronique|fichier|epub/i.test(extent)) format = "Kindle / e-book";
+  else if(norm(publisher).indexOf("poche") !== -1) format = "Poche";
+  else {
+    var cm = extent.match(/(\d+(?:[.,]\d+)?)\s*cm/);
+    if(cm){
+      var height = parseFloat(cm[1].replace(",", "."));
+      if(height <= 19) format = "Poche";
+      else if(height >= 21) format = "Grand format";
+    }
+  }
+  var categories = [];
+  ["608", "606"].forEach(function(tag){
+    sudocFields(doc, tag).forEach(function(field){
+      sudocSub(field, "a").forEach(function(value){
+        if(value && categories.indexOf(value) === -1) categories.push(value);
+      });
+    });
+  });
+  var series = "";
+  sudocFields(doc, "225").forEach(function(field){
+    var name = sudocSub(field, "a")[0] || "";
+    var volume = sudocSub(field, "v")[0] || "";
+    if(name && volume && !series) series = name + ", " + volume;
+  });
+  return {
+    title: title,
+    author: authors.join(", "),
+    publisher: publisher,
+    year: year,
+    cover: "",
+    categories: categories.slice(0, 3),
+    series: series,
+    isbn: isbns[0] || fallbackCode || "",
+    isbns: isbns,
+    format: format
+  };
+}
+function sudocPpns(code, service){
+  return fetchText("https://www.sudoc.fr/services/" + service + "/" + code, 15000)
+    .then(function(text){
+      var trimmed = text.trim(), ppns = [];
+      if(trimmed.charAt(0) === "{"){
+        var data = JSON.parse(trimmed);
+        var result = data && data.sudoc && data.sudoc.query && data.sudoc.query.result;
+        (Array.isArray(result) ? result : [result]).forEach(function(item){
+          if(item && item.ppn) ppns.push(String(item.ppn));
+        });
+      } else {
+        var doc = new DOMParser().parseFromString(text, "text/xml");
+        var nodes = doc.getElementsByTagName("ppn");
+        for(var i=0;i<nodes.length;i++){
+          if(nodes[i].textContent.trim()) ppns.push(nodes[i].textContent.trim());
+        }
+      }
+      return ppns;
+    })
+    .catch(function(err){
+      if(err && err.status === 404) return []; /* code inconnu du Sudoc */
+      throw err;
+    });
+}
+function sudocLookup(code, service){
+  return sudocPpns(code, service).then(function(ppns){
+    if(!ppns.length) return [];
+    return settleAll(ppns.slice(0, 4).map(function(ppn){
+      return fetchText("https://www.sudoc.fr/" + ppn + ".xml", 15000)
+        .then(function(xml){ return parseSudocNotice(xml, code); });
+    })).then(function(outcomes){
+      var books = outcomes.filter(function(o){ return o.ok && o.value; })
+        .map(function(o){ return o.value; });
+      if(!books.length) throw new Error("Notice Sudoc illisible");
+      return books;
+    });
+  });
+}
+function sudocIsbn(isbn){
+  var attempts = isbnVariants(isbn).map(function(variant){
+    return function(){ return sudocLookup(variant, "isbn2ppn"); };
+  });
+  var ean = canonicalIsbn(isbn);
+  if(/^\d{13}$/.test(ean)){
+    attempts.push(function(){ return sudocLookup(ean, "ean2ppn"); });
+  }
+  return settleAll(attempts.map(function(attempt){
+    try{ return attempt(); }
+    catch(e){ return Promise.reject(e); }
+  })).then(function(outcomes){
+    var books = [], answered = 0;
+    outcomes.forEach(function(outcome){
+      if(outcome.ok){
+        answered++;
+        books = books.concat(outcome.value || []);
+      }
+    });
+    if(!answered) throw new Error("Sudoc injoignable");
+    return books;
+  });
+}
+function sudocEan(ean){
+  return sudocLookup(cleanIsbn(ean), "ean2ppn");
+}
+/* Wikidata : les éditions y sont rares (la recherche par ISBN n'y
+   donne presque rien), mais les œuvres y sont bien décrites. On
+   l'interroge donc par titre, en secours, pour retrouver l'auteur,
+   l'année, le genre et la série d'un classique ou d'un roman traduit. */
+var WIKIDATA_WORK_TYPES = {
+  "Q8261":1, "Q7725634":1, "Q571":1, "Q47461344":1, "Q49084":1, "Q5185279":1
+};
+function wikidataEntities(ids, props){
+  var url = "https://www.wikidata.org/w/api.php?action=wbgetentities&format=json&origin=*" +
+    "&ids=" + ids.join("|") + "&props=" + props + "&languages=fr|en";
+  return fetchJson(url).then(function(data){ return data.entities || {}; });
+}
+function wdClaimIds(entity, prop){
+  return ((entity && entity.claims && entity.claims[prop]) || []).map(function(claim){
+    var value = claim.mainsnak && claim.mainsnak.datavalue && claim.mainsnak.datavalue.value;
+    return value && value.id ? value.id : "";
+  }).filter(function(id){ return !!id; });
+}
+function wdClaimString(entity, prop){
+  var claims = (entity && entity.claims && entity.claims[prop]) || [];
+  for(var i=0;i<claims.length;i++){
+    var value = claims[i].mainsnak && claims[i].mainsnak.datavalue &&
+      claims[i].mainsnak.datavalue.value;
+    if(typeof value === "string" && value) return value;
+    if(value && value.time){
+      var m = String(value.time).match(/\d{4}/);
+      if(m) return m[0];
+    }
+  }
+  return "";
+}
+function wdLabel(entity){
+  if(!entity || !entity.labels) return "";
+  if(entity.labels.fr) return entity.labels.fr.value;
+  if(entity.labels.en) return entity.labels.en.value;
+  return "";
+}
+function wikidataTitleSearch(query){
+  var url = "https://www.wikidata.org/w/api.php?action=query&format=json&origin=*" +
+    "&generator=search&gsrnamespace=0&gsrlimit=8&prop=info&gsrsearch=" +
+    encodeURIComponent(query);
+  return fetchJson(url).then(function(data){
+    var pages = data.query && data.query.pages ? Object.keys(data.query.pages)
+      .map(function(key){ return data.query.pages[key]; }) : [];
+    pages.sort(function(a, b){ return (a.index || 0) - (b.index || 0); });
+    var ids = pages.map(function(p){ return p.title; })
+      .filter(function(id){ return /^Q\d+$/.test(id); });
+    if(!ids.length) return [];
+    return wikidataEntities(ids, "labels|descriptions|claims").then(function(entities){
+      var candidates = ids.map(function(id){ return entities[id]; }).filter(function(entity){
+        if(!entity || !wdLabel(entity)) return false;
+        var types = wdClaimIds(entity, "P31");
+        var isWork = types.some(function(t){ return WIKIDATA_WORK_TYPES[t]; });
+        var description = entity.descriptions &&
+          ((entity.descriptions.fr && entity.descriptions.fr.value) ||
+           (entity.descriptions.en && entity.descriptions.en.value) || "");
+        var looksLikeBook = /roman|nouvelle|récit|livre|novel|book|story|poème|poem/i
+          .test(description);
+        return isWork || (looksLikeBook && wdClaimIds(entity, "P50").length);
+      }).slice(0, 5);
+      if(!candidates.length) return [];
+      var labelIds = [];
+      candidates.forEach(function(entity){
+        ["P50", "P179", "P136"].forEach(function(prop){
+          wdClaimIds(entity, prop).forEach(function(id){
+            if(labelIds.indexOf(id) === -1) labelIds.push(id);
+          });
+        });
+      });
+      var labelsPromise = labelIds.length
+        ? wikidataEntities(labelIds, "labels").catch(function(){ return {}; })
+        : Promise.resolve({});
+      return labelsPromise.then(function(labels){
+        function names(entity, prop){
+          return wdClaimIds(entity, prop).map(function(id){ return wdLabel(labels[id]); })
+            .filter(function(name){ return !!name; });
+        }
+        var wantedCore = coreTitle(query), wantedNorm = norm(query);
+        return candidates.map(function(entity){
+          var seriesNames = names(entity, "P179");
+          var series = seriesNames.length ? seriesNames[0] : "";
+          var seriesClaim = entity.claims && entity.claims.P179 && entity.claims.P179[0];
+          var ordinal = seriesClaim && seriesClaim.qualifiers &&
+            seriesClaim.qualifiers.P1545 && seriesClaim.qualifiers.P1545[0] &&
+            seriesClaim.qualifiers.P1545[0].datavalue &&
+            seriesClaim.qualifiers.P1545[0].datavalue.value;
+          if(series && ordinal) series += ", tome " + ordinal;
+          var image = wdClaimString(entity, "P18");
+          return {
+            title: wdLabel(entity),
+            author: names(entity, "P50").join(", "),
+            publisher: "",
+            year: wdClaimString(entity, "P577"),
+            cover: image
+              ? "https://commons.wikimedia.org/wiki/Special:FilePath/" +
+                encodeURIComponent(image) + "?width=240"
+              : "",
+            categories: names(entity, "P136").slice(0, 3),
+            series: series,
+            isbn: ""
+          };
+        }).filter(function(book){
+          if(coreTitle(book.title) === wantedCore) return true;
+          return authorSurnames(book.author).some(function(surname){
+            return wantedNorm.split(" ").indexOf(surname) !== -1;
+          });
+        });
+      });
+    });
+  });
+}
+/* Internet Archive : utile pour les éditions anciennes ou épuisées,
+   interrogé par ISBN exact et, en secours, par titre exact. */
+function archiveCleanAuthor(name){
+  var clean = String(name || "").replace(/\b\d{4}\s*-\s*\d{0,4}\b/g, " ")
+    .replace(/\s+/g, " ").trim();
+  var parts = clean.split(",").map(function(part){ return part.trim(); })
+    .filter(function(part){ return !!part; });
+  if(parts.length === 2) return parts[1] + " " + parts[0];
+  return parts.join(", ");
+}
+function archiveSearch(q){
+  var fields = ["title","creator","publisher","date","isbn","subject","identifier","mediatype"];
+  var url = "https://archive.org/advancedsearch.php?q=" + encodeURIComponent(q) +
+    fields.map(function(f){ return "&fl%5B%5D=" + f; }).join("") +
+    "&rows=8&output=json";
+  return fetchJson(url).then(function(data){
+    var docs = (data.response && data.response.docs) || [];
+    return docs.filter(function(d){
+      return d.title && (!d.mediatype || d.mediatype === "texts");
+    }).map(function(d){
+      var creators = Array.isArray(d.creator) ? d.creator : (d.creator ? [d.creator] : []);
+      var isbns = (Array.isArray(d.isbn) ? d.isbn : (d.isbn ? [d.isbn] : []))
+        .map(cleanIsbn).filter(isIsbn);
+      var subjects = Array.isArray(d.subject) ? d.subject : (d.subject ? [d.subject] : []);
+      var publisher = String(d.publisher || "");
+      if(publisher.indexOf(":") !== -1) publisher = publisher.split(":").pop();
+      return {
+        title: String(d.title).replace(/\s+/g, " ").trim(),
+        author: creators.map(archiveCleanAuthor).filter(Boolean).join(", "),
+        publisher: publisher.replace(/[\[\]]/g, "").trim(),
+        year: d.date ? (String(d.date).match(/\d{4}/) || [""])[0] : "",
+        cover: "",
+        categories: subjects.slice(0, 3),
+        series: "",
+        isbn: isbns[0] || "",
+        isbns: isbns
+      };
+    });
+  });
+}
+function archiveIsbn(isbn){
+  var q = isbnVariants(isbn).map(function(v){ return "isbn:" + v; }).join(" OR ");
+  return archiveSearch(q);
+}
+function archiveTitleSearch(query){
+  var phrase = query.replace(/[()"]/g, " ").replace(/\s+/g, " ").trim();
+  if(!phrase) return Promise.resolve([]);
+  return archiveSearch("title:(" + phrase + ") AND mediatype:texts").then(function(books){
+    var wanted = coreTitle(query);
+    return books.filter(function(b){ return coreTitle(b.title) === wanted; });
+  });
 }
 /* Open Library, seconde porte : fiche d'édition par ISBN-13 ou ISBN-10 */
 function openLibraryBooksApi(isbn){
@@ -1137,6 +1556,7 @@ function openLibraryBooksApi(isbn){
         year: d.publish_date ? (String(d.publish_date).match(/\d{4}/) || [""])[0] : "",
         cover: (d.cover && (d.cover.medium || d.cover.small)) || "",
         categories: (d.subjects || []).slice(0, 3).map(function(s){ return s.name; }),
+        series: (d.series && d.series[0]) || "",
         isbn: isbns[0] || isbn,
         isbns: isbns
       };
@@ -1148,7 +1568,7 @@ function mergeBookInfo(preferred, extra){
   if((!preferred.title || preferred.title === "Sans titre") && extra.title){
     preferred.title = extra.title;
   }
-  ["author","publisher","year","cover","isbn","format","reason"].forEach(function(field){
+  ["author","publisher","year","cover","isbn","format","reason","series"].forEach(function(field){
     if(!preferred[field] && extra[field]) preferred[field] = extra[field];
   });
   preferred.isbns = bookIsbns(preferred);
@@ -1165,6 +1585,15 @@ function mergeBookInfo(preferred, extra){
   });
   preferred.categories = categories;
   preferred.isbns = preferred.isbns.slice(0, 120);
+  /* Titre propre d'un autre catalogue plutôt que « Auteur Titre » */
+  if(extra.title && preferred.title){
+    var preferredNorm = norm(preferred.title), extraNorm = norm(extra.title);
+    if(preferredNorm !== extraNorm && extraNorm &&
+       preferredNorm.slice(-extraNorm.length - 1) === " " + extraNorm){
+      preferred.title = extra.title;
+    }
+  }
+  stripAuthorPrefix(preferred);
   return inferFormat(preferred);
 }
 /* Interroge plusieurs catalogues en parallèle et fusionne leurs
@@ -1195,25 +1624,29 @@ function searchBooks(query){
   if(isbn){
     /* Inventaire d'abord, rapide et bon sur les éditions françaises.
        Si l'édition scannée lui est inconnue ou incomplète (cas typique
-       du poche récent), on demande en parallèle à la BnF, qui reçoit
-       toutes les éditions françaises, à Google Books (ISBN-13 et
-       ISBN-10) et à Open Library sous ses deux formes. */
+       du poche récent), on demande en parallèle au Sudoc et à la BnF,
+       qui connaissent le mieux les éditions françaises, à Google Books
+       (ISBN-13 et ISBN-10), à Open Library sous ses deux formes et à
+       Internet Archive pour les éditions anciennes. */
     var inventaire = [];
     var inventaireFailed = false;
     return inventaireIsbn(isbn)
       .catch(function(){ inventaireFailed = true; return []; })
       .then(function(results){
         inventaire = results || [];
-        if(inventaire.length && inventaire[0].author && inventaire[0].cover){
+        if(inventaire.length && inventaire[0].author && inventaire[0].cover &&
+           inventaire[0].publisher){
           return dedupe(inventaire);
         }
         var variants = isbnVariants(isbn);
         var googleQuery = variants.map(function(v){ return "isbn:" + v; }).join(" OR ");
         return searchCatalogues([
+          function(){ return sudocIsbn(isbn); },
           function(){ return bnfIsbn(isbn); },
           function(){ return googleSearch(googleQuery, 12, false); },
           function(){ return openLibrarySearch(query, isbn); },
-          function(){ return openLibraryBooksApi(isbn); }
+          function(){ return openLibraryBooksApi(isbn); },
+          function(){ return archiveIsbn(isbn); }
         ]).then(function(other){
           var merged = dedupe(inventaire.concat(other));
           var canonical = canonicalIsbn(isbn);
@@ -1227,6 +1660,19 @@ function searchBooks(query){
           if(merged.length && bookIsbns(merged[0]).indexOf(canonical) === -1){
             merged[0].isbns = bookIsbns(merged[0]).concat([canonical]);
           }
+          /* Titre retrouvé mais auteur manquant : Wikidata décrit
+             bien les œuvres, on lui demande l'auteur et la série. */
+          if(merged.length && !merged[0].author){
+            return wikidataTitleSearch(merged[0].title).then(function(found){
+              found.forEach(function(candidate){
+                if(sameWork(merged[0], candidate) ||
+                   coreTitle(candidate.title) === coreTitle(merged[0].title)){
+                  mergeBookInfo(merged[0], candidate);
+                }
+              });
+              return merged;
+            }).catch(function(){ return merged; });
+          }
           return merged;
         }, function(err){
           if(inventaire.length) return dedupe(inventaire);
@@ -1235,9 +1681,33 @@ function searchBooks(query){
         });
       });
   }
+  if(isEanCode(query)){
+    /* Code-barres qui n'est pas un ISBN : le Sudoc (ean2ppn) et la
+       BnF (bib.ean) savent quand même l'identifier. */
+    var ean = cleanIsbn(query);
+    return searchCatalogues([
+      function(){ return sudocEan(ean); },
+      function(){ return bnfEan(ean); }
+    ]).then(function(results){
+      results.sort(function(a, b){ return completeness(b) - completeness(a); });
+      if(results.length && bookIsbns(results[0]).indexOf(ean) === -1){
+        results[0].isbns = bookIsbns(results[0]).concat([ean]);
+        if(!results[0].isbn) results[0].isbn = ean;
+      }
+      return results;
+    });
+  }
   /* Recherche par titre ou auteur : les trois catalogues rapides en
      parallèle, fusionnés par roman (une fiche par œuvre, pas une par
-     édition). La BnF, lente, ne sert que si personne n'a trouvé. */
+     édition). En secours seulement : la BnF, Wikidata et Internet
+     Archive, pour les classiques et les éditions anciennes. */
+  function titleFallback(){
+    return searchCatalogues([
+      function(){ return bnfTitleSearch(query); },
+      function(){ return wikidataTitleSearch(query); },
+      function(){ return archiveTitleSearch(query); }
+    ]).then(function(results){ return results.slice(0, 15); });
+  }
   var failures = 0;
   return searchCatalogues([
     function(){ return googleSearch(query, 12, false); },
@@ -1249,29 +1719,31 @@ function searchBooks(query){
   }).then(function(results){
     if(results.length){
       var wanted = coreTitle(query), wantedNorm = norm(query);
+      /* « L'Étranger Albert Camus » doit donner le roman de Camus,
+         pas un guide d'étude intitulé « L'Étranger. Albert Camus ». */
+      function relevance(b){
+        var core = coreTitle(b.title);
+        var authorHit = authorSurnames(b.author).some(function(surname){
+          return wantedNorm.split(" ").indexOf(surname) !== -1;
+        });
+        if(core === wanted && authorHit) return 4;
+        if(authorHit && core && wanted.indexOf(core + " ") === 0) return 3;
+        if(core === wanted) return 2;
+        if(authorHit) return 1;
+        return 0;
+      }
       results.sort(function(a, b){
-        var exactA = coreTitle(a.title) === wanted ? 1 : 0;
-        var exactB = coreTitle(b.title) === wanted ? 1 : 0;
-        var authorA = authorSurnames(a.author).some(function(s){
-          return wantedNorm.split(" ").indexOf(s) !== -1;
-        }) ? 1 : 0;
-        var authorB = authorSurnames(b.author).some(function(s){
-          return wantedNorm.split(" ").indexOf(s) !== -1;
-        }) ? 1 : 0;
-        return exactB - exactA || authorB - authorA || completeness(b) - completeness(a);
+        return relevance(b) - relevance(a) || completeness(b) - completeness(a);
       });
       return results.slice(0, 15);
     }
-    return bnfTitleSearch(query).then(function(bnfResults){
-      return dedupe(bnfResults).slice(0, 15);
-    }, function(err){
+    return titleFallback().catch(function(err){
       if(failures) throw err;
       return [];
     });
   }, function(err){
-    /* Tous les catalogues rapides en panne : dernier recours BnF */
-    return bnfTitleSearch(query).then(function(bnfResults){
-      var merged = dedupe(bnfResults).slice(0, 15);
+    /* Tous les catalogues rapides en panne : dernier recours */
+    return titleFallback().then(function(merged){
       if(!merged.length) throw err;
       return merged;
     });
@@ -1309,9 +1781,10 @@ function alreadyBanner(existing, book){
 function localMatches(query){
   var q = norm(query);
   if(!q) return [];
-  var isbn = isIsbn(query) ? canonicalIsbn(query) : "";
+  var code = isIsbn(query) ? canonicalIsbn(query)
+    : (isEanCode(query) ? cleanIsbn(query) : "");
   return books.filter(function(b){
-    if(isbn) return bookIsbns(b).indexOf(isbn) !== -1;
+    if(code) return bookIsbns(b).indexOf(code) !== -1;
     var haystack = norm(b.title + " " + b.author);
     if(haystack.indexOf(q) !== -1) return true;
     return q.split(" ").every(function(w){ return haystack.indexOf(w) !== -1; });
@@ -1340,11 +1813,25 @@ function learnEditions(results){
   if(changed){ saveBooks(); renderStats(); renderLists(); }
 }
 
+/* Dernier recours quand aucun catalogue intégré ne trouve le livre :
+   la recherche du même numéro chez WorldCat (catalogue mondial des
+   bibliothèques) et AbeBooks (éditions anciennes et occasion). */
+function externalSearchLinks(query){
+  var code = (isIsbn(query) || isEanCode(query)) ? cleanIsbn(query) : "";
+  var worldcat = code
+    ? "https://search.worldcat.org/search?q=bn%3A" + encodeURIComponent(code)
+    : "https://search.worldcat.org/search?q=" + encodeURIComponent(query);
+  var abebooks = "https://www.abebooks.fr/servlet/SearchResults?kn=" +
+    encodeURIComponent(code || query);
+  return '<div class="row" style="margin-top:12px">' +
+    '<a class="btn small" href="' + esc(worldcat) + '" target="_blank" rel="noopener">Chercher sur WorldCat</a>' +
+    '<a class="btn small" href="' + esc(abebooks) + '" target="_blank" rel="noopener">Chercher sur AbeBooks</a></div>';
+}
 function renderSearchResults(query){
   var area = document.getElementById("searchArea");
   var banners = localMatches(query).map(function(b){ return alreadyBanner(b, b); }).join("");
   if(!searchResults.length){
-    var isbn = isIsbn(query) ? cleanIsbn(query) : "";
+    var isbn = (isIsbn(query) || isEanCode(query)) ? cleanIsbn(query) : "";
     if(banners){
       /* Édition inconnue des catalogues, mais roman déjà dans la
          bibliothèque : c'est l'information qui compte. */
@@ -1356,10 +1843,17 @@ function renderSearchResults(query){
     area.innerHTML =
       '<div class="empty"><div class="big">Aucun livre trouvé</div>' +
       (isbn
-        ? "Le numéro ISBN " + esc(isbn) + " n'a été trouvé dans aucun des catalogues en ligne consultés (Inventaire, BnF, Google Books, Open Library). " +
+        ? "Le numéro " + esc(isbn) + " n'a été trouvé dans aucun des catalogues en ligne consultés (Inventaire, Sudoc, BnF, Google Books, Open Library, Internet Archive). " +
+          (isIsbn(isbn) && !isbnChecksumOk(isbn)
+            ? "Attention : la clé de contrôle de ce numéro ne correspond pas, un chiffre a peut-être été mal lu ou mal tapé. Vérifiez le numéro imprimé sous le code-barres. "
+            : "") +
+          (isIsbn(isbn) && isbnZone(isbn)
+            ? "D'après son préfixe, c'est une édition " + esc(isbnZone(isbn)) + ". "
+            : "") +
           "Tapez le titre du livre dans la recherche ci-dessus : si vous l'avez lu dans un autre format, grand format, poche ou e-book, l'application le reconnaîtra. " +
-          "Vous pouvez aussi l'ajouter à la main, le numéro ISBN est déjà noté dans le formulaire."
-        : "Vérifiez l'orthographe du titre, essayez le numéro ISBN sous le code-barres, ou ajoutez le livre à la main.") +
+          "Vous pouvez aussi l'ajouter à la main, le numéro est déjà noté dans le formulaire, ou chercher ce numéro sur WorldCat et AbeBooks ci-dessous."
+        : "Vérifiez l'orthographe du titre, essayez le numéro ISBN sous le code-barres, ou ajoutez le livre à la main. Vous pouvez aussi chercher ce titre sur WorldCat et AbeBooks ci-dessous.") +
+      externalSearchLinks(query) +
       '<div class="row" style="margin-top:16px"><button class="btn primary" data-act="manual">Ajouter ce livre à la main</button></div></div>';
     return;
   }
@@ -1394,7 +1888,7 @@ document.getElementById("searchArea").addEventListener("click", function(ev){
   if(!btn) return;
   if(btn.dataset.act === "manual"){
     var query = document.getElementById("searchInput").value;
-    if(isIsbn(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
+    if(isIsbn(query) || isEanCode(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
     document.getElementById("manualCard").scrollIntoView({behavior:"smooth", block:"start"});
     document.getElementById("mTitle").focus({preventScroll:true});
     return;
@@ -1439,7 +1933,8 @@ function addBook(b, status, rating){
     books.unshift({
       id: uid(), title: b.title, author: b.author || "", year: b.year || "",
       publisher: b.publisher || "",
-      cover: b.cover || "", categories: b.categories || [], isbn: b.isbn || "",
+      cover: b.cover || "", categories: b.categories || [], series: b.series || "",
+      isbn: b.isbn || "",
       isbns: bookIsbns(b), format: b.format || "", formats: bookFormats(b),
       comment: b.comment || "",
       rating: rating || 0, status: status, addedAt: Date.now(),
@@ -1457,11 +1952,11 @@ function runSearch(query){
   if(!query || searching) return;
   searching = true;
   pendingRate = null;
-  if(isIsbn(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
+  if(isIsbn(query) || isEanCode(query)) document.getElementById("mIsbn").value = cleanIsbn(query);
   var area = document.getElementById("searchArea");
   var local = localMatches(query);
   area.innerHTML = local.map(function(b){ return alreadyBanner(b, b); }).join("") +
-    '<div class="loading"><div class="spinner"></div>Recherche dans les catalogues (Inventaire, BnF, Google Books, Open Library)…<br>La BnF peut prendre quelques secondes, c\'est elle qui connaît le mieux les éditions françaises.</div>';
+    '<div class="loading"><div class="spinner"></div>Recherche dans les catalogues (Inventaire, Sudoc, BnF, Google Books, Open Library, Internet Archive)…<br>Le Sudoc et la BnF peuvent prendre quelques secondes, ce sont eux qui connaissent le mieux les éditions françaises.</div>';
   searchBooks(query).then(function(results){
     searchResults = results;
     searching = false;
@@ -1480,7 +1975,7 @@ function runSearch(query){
       '<div class="empty"><div class="big">Les catalogues en ligne ne répondent pas</div>' +
       "La recherche n'a pas abouti : vérifiez la connexion internet, puis réessayez. " +
       "Vous pouvez aussi ajouter le livre à la main" +
-      (isIsbn(query) ? ", le numéro ISBN " + esc(cleanIsbn(query)) + " est déjà noté dans le formulaire. Si vous tapez son titre, l'application vous dira si vous l'avez lu dans un autre format" : "") + "." +
+      ((isIsbn(query) || isEanCode(query)) ? ", le numéro " + esc(cleanIsbn(query)) + " est déjà noté dans le formulaire. Si vous tapez son titre, l'application vous dira si vous l'avez lu dans un autre format" : "") + "." +
       '<div class="row" style="margin-top:16px"><button class="btn primary" data-act="manual">Ajouter ce livre à la main</button></div></div>';
   });
 }
@@ -1556,6 +2051,7 @@ function onScanCode(rawValue){
   if(scanDone) return;
   var raw = cleanIsbn(rawValue);
   if(raw.length < 8) return;
+  if(/^\d{12}$/.test(raw)) raw = "0" + raw; /* UPC lu comme un EAN-13 */
   scanDone = true;
   stopScan();
   if(navigator.vibrate) navigator.vibrate(120);
@@ -1722,7 +2218,7 @@ function manualCandidate(){
 function checkManualExisting(){
   var box = document.getElementById("manualExisting");
   var candidate = manualCandidate();
-  if(candidate.title.length < 3 && !isIsbn(candidate.isbn)){
+  if(candidate.title.length < 3 && !isIsbn(candidate.isbn) && !isEanCode(candidate.isbn)){
     box.innerHTML = "";
     return;
   }
@@ -2105,7 +2601,7 @@ document.getElementById("importFile").addEventListener("change", function(ev){
         return {
           id: b.id || uid(), title: String(b.title), author: b.author || "",
           year: b.year || "", publisher: b.publisher || "",
-          cover: b.cover || "", categories: b.categories || [],
+          cover: b.cover || "", categories: b.categories || [], series: b.series || "",
           isbn: b.isbn || "", isbns: b.isbns || [],
           format: b.format || "", formats: b.formats || [],
           comment: b.comment || "",
